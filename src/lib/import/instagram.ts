@@ -105,6 +105,24 @@ export async function fetchInstagram(args: FetchArgs) {
 
   const docId = (await resolveDocId().catch(() => null)) || FALLBACK_DOC
 
+  // Relay's "provided variables" (`__relay_internal__pv__…`) are values the page
+  // fills in itself, and the server refuses the query without every one the
+  // artifact declares: a deploy that added one answered `missing_required_variable_value`
+  // and no `data` at all. So the live artifact's own list is read back and
+  // evaluated, rather than pinning the set — the two literals below are only
+  // for when the artifact isn't in the module registry.
+  const provided: Record<string, unknown> = {
+    __relay_internal__pv__IGDInitialMessagePageCountrelayprovider: 20,
+    __relay_internal__pv__IGDStoryReplyGroupingEnabledrelayprovider: false,
+  }
+  try {
+    const decl = mod(`${QUERY}.graphql`)?.params?.providedVariables ?? {}
+    for (const [name, p] of Object.entries<any>(decl)) provided[name] = p.get()
+  } catch {
+    // Keep whatever was read before it threw: a partial list is still closer
+    // than the literals alone.
+  }
+
   const page = async (after: string | null) => {
     const body = new URLSearchParams({
       av,
@@ -128,7 +146,7 @@ export async function fetchInstagram(args: FetchArgs) {
         newer_than_message_id: null,
         older_than_message_id: null,
         id: threadId,
-        __relay_internal__pv__IGDInitialMessagePageCountrelayprovider: 20,
+        ...provided,
       }),
     })
     const r = await fetch('/api/graphql', {
@@ -179,7 +197,12 @@ export async function fetchInstagram(args: FetchArgs) {
     // the same "they changed the API" problem, and throwing here would surface
     // as `sources.ts`'s "returned nothing" instead of saying so.
     if (!thread?.slide_messages) {
-      return { error: `Instagram gave an answer this doesn't understand (doc_id ${docId}). It may have changed its API.` }
+      // Instagram says why in `errors` when it refuses the query, and that line
+      // is the whole diagnosis (this once read `missing_required_variable_value`).
+      const why = j?.errors?.[0]?.message
+      return {
+        error: `Instagram gave an answer this doesn't understand (doc_id ${docId}). It may have changed its API.${why ? ` Its error: ${why}` : ''}`,
+      }
     }
     for (const e of thread.slide_messages.edges) byId.set(e.node.message_id, e.node)
     pages++
