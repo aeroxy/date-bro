@@ -105,7 +105,7 @@ export async function fetchWhatsApp(args: FetchArgs) {
     if (m.isViewOnce) label = `view-once ${label}`
     if (m.duration && (m.type === 'ptt' || m.type === 'video' || m.type === 'audio')) label += ` ${clock(m.duration)}`
     if (m.type === 'document' && m.filename) label += ` ${m.filename}`
-    if (m.type === 'album' && m.albumMessages) label += `, ${m.albumMessages.length} items`
+    if (m.type === 'album' && albumSize.get(String(m.id))) label += `, ${albumSize.get(String(m.id))} items`
     return label
   }
 
@@ -138,12 +138,28 @@ export async function fetchWhatsApp(args: FetchArgs) {
 
   const messages: RawMessage[] = []
   const models = chat.msgs.getModelsArray()
+  // The album message carries no list of its items; each item points back at it
+  // instead (`MEDIA_ALBUM`, `parentMsgKey`). An HD copy points at its SD photo,
+  // not the album, so it isn't counted twice. Items are newer than their album
+  // and pages load newest-first, so every item is loaded by the time it is.
+  const albumSize = new Map<string, number>()
+  for (const m of models) {
+    if (m.associationType !== 'MEDIA_ALBUM' || !m.parentMsgKey) continue
+    const k = String(m.parentMsgKey)
+    albumSize.set(k, (albumSize.get(k) || 0) + 1)
+  }
   for (let i = 0; i < models.length; i++) {
     const m = models[i]
     const key = String(m.id)
     if (st.sent.has(key)) continue
     st.sent.add(key)
     if (SKIP.has(m.type)) continue
+    // A photo sent in HD arrives twice: the SD copy (`SD_IMAGE_PARENT`) and the
+    // HD one as its own message (`HD_IMAGE_CHILD`), which WhatsApp's own UI folds
+    // into the parent's "HD" badge. Emitting both put every HD photo in twice.
+    // Matched on the suffix so the other children the protocol pairs the same
+    // way — `HD_VIDEO_CHILD`, `MOTION_PHOTO_CHILD` — fold into their parent too.
+    if (String(m.pairedMediaType || '').endsWith('_CHILD')) continue
     const q = m.quotedMsg
     messages.push({
       id: key,
