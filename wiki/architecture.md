@@ -133,9 +133,12 @@ dates/<id>.json  a person, or { id, deletedAt } once deleted
 
 One file per person, so two browsers working on different people never write the same file, and a
 sync client (Dropbox, iCloud Drive) moves only what changed. What stays behind belongs to the
-browser, not the user: the active profile (`dateBroActiveProfileId`) and the photo reader
-(`photoProfileId` inside `dateBroSettings`), because the Qwen and AI Studio backends run on that
-browser's own logins, plus `dateBroLastOpened`, `dateBroImportLast` and `qwen_device_id`.
+browser, not the user: the active profile (`dateBroActiveProfileId`), the photo reader
+(`photoProfileId` inside `dateBroSettings`) and the Google account each AI Studio profile signs in
+with (`aistudioAuthUser`, kept out of settings.json by `shareable` in `lib/sync/merge.ts`), because
+the Qwen and AI Studio backends run on that browser's own logins, plus `dateBroLastOpened`,
+`dateBroImportLast` and `qwen_device_id`. The account is a slot in this browser's list of signed-in
+Google accounts, so the same number names another account in another browser, or none.
 
 `normalize` in `lib/db.ts` runs its migrations and then `numberTurns`, on every read, under the same
 rule: **derive everything, mint nothing** — with one deliberate exception, the last step, where the

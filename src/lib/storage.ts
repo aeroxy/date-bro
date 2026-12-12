@@ -1,6 +1,6 @@
 import { EMPTY_MIND, forkedHeadings, legacyForked, mergeMind, mindText, type Mind } from '@/coach/mind'
 import { folderHooks } from '@/lib/sync/hooks'
-import { mergeSettings, type SettingsDraft, type SharedSettings } from '@/lib/sync/merge'
+import { keepAccounts, mergeSettings, type SettingsDraft, type SharedSettings } from '@/lib/sync/merge'
 import { DEFAULT_CONFIG, newLLMProfile, type CoachSettings, type LLMConfig, type LLMProfile } from '@/types/settings'
 
 const KEYS = {
@@ -226,8 +226,11 @@ export function saveAllSettings(bundle: {
 }): Promise<void> {
   return queueSettings(async () => {
     const [stored, there] = await Promise.all([getSharedSettings(), folderHooks.settings?.().catch(() => null)])
-    // The folder's on a tie, as a sync settles one.
-    const latest = there && there.updatedAt >= stored.updatedAt ? there : stored
+    // The folder's on a tie, as a sync settles one, with this browser's accounts on it.
+    const latest =
+      there && there.updatedAt >= stored.updatedAt
+        ? { ...there, profiles: keepAccounts(there.profiles, stored.profiles) }
+        : stored
     const drafted = { profiles: bundle.profiles, customPrompt: bundle.settings.customPrompt }
     const { profiles, customPrompt } = bundle.base ? mergeSettings(bundle.base, drafted, latest) : drafted
     const updatedAt = Math.max(Date.now(), latest.updatedAt + 1)
@@ -267,8 +270,9 @@ export async function getSharedSettings(): Promise<SharedSettings> {
  * landed first stays. Says whether it wrote. With `base`, only over the copy
  * stamped that, as `restoreMind`.
  *
- * What stays is this browser's own: which profile is active and which reads
- * photos. Either one naming a profile the copy doesn't have falls back the way it
+ * What stays is this browser's own: which profile is active, which reads photos,
+ * and the Google account each AI Studio profile signs in with (see `shareable`).
+ * A profile the copy doesn't have, active or reading photos, falls back the way it
  * does after a delete — `ensureActiveProfile`, `getPhotoConfig`.
  */
 export function replaceSharedSettings(shared: SharedSettings, base?: number): Promise<boolean> {
@@ -276,7 +280,7 @@ export function replaceSharedSettings(shared: SharedSettings, base?: number): Pr
     const [current, settings] = await Promise.all([getSharedSettings(), getSettings()])
     if (base === undefined ? current.updatedAt > shared.updatedAt : current.updatedAt !== base) return false
     await chrome.storage.local.set({
-      [KEYS.llmProfiles]: shared.profiles,
+      [KEYS.llmProfiles]: keepAccounts(shared.profiles, current.profiles),
       [KEYS.settings]: { ...settings, customPrompt: shared.customPrompt },
       [KEYS.settingsUpdatedAt]: shared.updatedAt,
     })

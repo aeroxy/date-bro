@@ -8,10 +8,12 @@ import type { LLMProfile } from '@/types/settings'
 import {
   joinMinds,
   joinSettings,
+  keepAccounts,
   mergePeople,
   mergeProfiles,
   mergeSettings,
   peopleChanges,
+  shareable,
   supersedes,
   type People,
   type SharedSettings,
@@ -221,6 +223,25 @@ describe('joinSettings', () => {
   test('takes the house rules saved last, unless they are empty', () => {
     expect(joinSettings(settings(5, [], 'older'), settings(9, [], 'newer'), 100).customPrompt).toBe('newer')
     expect(joinSettings(settings(5, [], 'older'), settings(9, [], ' '), 100).customPrompt).toBe('older')
+  })
+})
+
+describe('the AI Studio account', () => {
+  const signedIn = (id: string, account: number): LLMProfile => {
+    const p = profile(id)
+    return { ...p, config: { ...p.config, aistudioAuthUser: account } }
+  }
+  const accounts = (profiles: LLMProfile[]) => profiles.map((p) => p.config.aistudioAuthUser)
+
+  test('stays out of what travels', () => {
+    const travels = shareable(settings(5, [signedIn('a', 2), profile('b')]))
+    expect(travels).toEqual(settings(5, [profile('a'), profile('b')]))
+  })
+
+  test("is this browser's on a copy from elsewhere, and the first for a profile new here", () => {
+    // `a` with a slot another browser wrote, as an earlier build did.
+    const there = [signedIn('a', 3), profile('b'), profile('c', 'new')]
+    expect(accounts(keepAccounts(there, [signedIn('a', 1), signedIn('b', 2)]))).toEqual([1, 2, undefined])
   })
 })
 

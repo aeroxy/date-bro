@@ -559,7 +559,7 @@ Calls AI Studio's private `MakerSuiteService` RPCs directly via `fetch` from the
 
 **Streaming & errors.** `GenerateContent` streams one compact JSON array (`[[msg, msg, ...]]`, or `[,[code, "message"]]` on failure). `createStreamReader` emits each message as its array closes; thought parts (`part[12] = 1`, formatted `**Title**\n\nbody`) stream live to `onThinking`, function-call parts (`part[10]`, with `part[14]` thoughtSignature) collect into `tool_calls`, and non-thought text parts accumulate into the answer. `finishProblem` maps `MAX_TOKENS`/`SAFETY`/`RECITATION` (STOP, unspecified and none reported are clean), and `statusProblem` maps gRPC status codes (quota 8, unauthenticated 16, permission 7). A body that ends before its outer array closes, with no finish reason, was cut off mid-answer and throws, rather than passing the start of an answer off as all of it.
 
-**Settings.** `aistudioModel` (dynamic list of free chat models from `ListModels`, default `gemini-4-hydrogen`), `aistudioThinkingLevel` (scoped to the selected model's supported levels from `m[71][6]`), `aistudioResearch` (`'search'` = server-side Google Search grounding, `'tools'` = client-side `web_search` + `read_page` via `lib/agent.ts` with structured output and no `provide_verdict`, `'off'` = none), `aistudioAuthUser` (populated from actively signed-in accounts via `ListAccounts`), plus shared `structured_output` and `timeout` (silence watchdog). Supports photos natively via inline base64 parts.
+**Settings.** `aistudioModel` (dynamic list of free chat models from `ListModels`, default `gemini-4-hydrogen`), `aistudioThinkingLevel` (scoped to the selected model's supported levels from `m[71][6]`), `aistudioResearch` (`'search'` = server-side Google Search grounding, `'tools'` = client-side `web_search` + `read_page` via `lib/agent.ts` with structured output and no `provide_verdict`, `'off'` = none), `aistudioAuthUser` (populated from actively signed-in accounts via `ListAccounts`; per browser, never synced through a folder), plus shared `structured_output` and `timeout` (silence watchdog). Supports photos natively via inline base64 parts.
 
 ## `ago.ts`
 
@@ -699,11 +699,16 @@ Anything saved outranks the seed, and anything saved since outranks both. A new 
 from, it lays the draft over whatever is stored now (`mergeSettings`), so a sync that landed while the
 modal was open, or another tab's Save, survives wherever the draft left it alone. With a sync folder
 linked it lays the draft over the folder's copy instead when that is newer, as `saveMind` does with the
-coach, so a profile saved in another browser and not pulled here yet isn't dropped; an active profile
+coach, so a profile saved in another browser and not pulled here yet isn't dropped (with this
+browser's AI Studio accounts put back on it first, `keepAccounts`); an active profile
 the merge dropped falls back to the first. The result is copied to the folder as it lands. `replaceSharedSettings(shared)` is the sync's way in: the folder's
 profiles, house rules **and stamp**, written only over older settings (it says whether it wrote), and
-keeping what is this browser's own: the active profile and the photo reader. Either one naming a
-profile the copy doesn't have falls back the way it does after a delete. The two share a queue, since
+keeping what is this browser's own: the active profile, the photo reader and, by profile id, the
+Google account each AI Studio profile signs in with (`aistudioAuthUser`; a profile new here gets the
+first account). The folder never holds that account: `lib/sync/sync.ts` strips it on every read and
+write and from this browser's copy before comparing, so two browsers signed in to different accounts
+are level rather than trading their slots on every sync. The active profile or the photo reader
+naming a profile the copy doesn't have falls back the way it does after a delete. The two share a queue, since
 each reads the settings before it writes them.
 
 ## `db.ts`

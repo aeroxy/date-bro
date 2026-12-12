@@ -9,6 +9,7 @@ import {
   peopleChanges,
   sameMind,
   sameSettings,
+  shareable,
   supersedes,
   type People,
   type PeopleChanges,
@@ -19,7 +20,8 @@ import {
 /**
  * A linked folder holds:
  *
- *   settings.json    { format, updatedAt, profiles, customPrompt }
+ *   settings.json    { format, updatedAt, profiles, customPrompt }, the profiles
+ *                    without their AI Studio account (see `shareable`)
  *   mind.json        the coach, as `getMind` returns it
  *   dates/<id>.json  a person, or { id, deletedAt } once deleted
  *
@@ -124,7 +126,12 @@ function asSettings(v: unknown): SharedSettings | null {
   ) {
     return null
   }
-  return { updatedAt: v.updatedAt, profiles: v.profiles as SharedSettings['profiles'], customPrompt: v.customPrompt }
+  // An account an earlier build wrote is another browser's.
+  return shareable({
+    updatedAt: v.updatedAt,
+    profiles: v.profiles as SharedSettings['profiles'],
+    customPrompt: v.customPrompt,
+  })
 }
 
 function asMind(v: unknown): Mind | null {
@@ -193,7 +200,7 @@ async function writeSettings(dir: Dir, settings: SharedSettings): Promise<boolea
   const { format, settings: existing } = await readSettings(dir)
   if (format > FOLDER_FORMAT) throw new NewerFolderError()
   if (existing && existing.updatedAt >= settings.updatedAt) return false
-  await dir.write(SETTINGS, JSON.stringify({ format: FOLDER_FORMAT, ...settings }, null, 2))
+  await dir.write(SETTINGS, JSON.stringify({ format: FOLDER_FORMAT, ...shareable(settings) }, null, 2))
   return true
 }
 
@@ -287,7 +294,9 @@ export async function syncFolder(dir: Dir, local: Local, { join = false } = {}):
       readMind(dir),
       readPeople(dir),
       local.people(),
-      local.settings(),
+      // Without this browser's accounts, as the folder's copy is read, so that two
+      // copies differing only there are the same save, not a change to trade.
+      local.settings().then(shareable),
       local.mind(),
     ])
   if (format > FOLDER_FORMAT) throw new NewerFolderError()
@@ -309,7 +318,7 @@ export async function syncFolder(dir: Dir, local: Local, { join = false } = {}):
       join: join ? (a, b) => joinSettings(a, b, now) : undefined,
       take: (copy, base) => local.replaceSettings(copy, base),
       write: (copy) => writeSettings(dir, copy),
-      reread: () => Promise.all([local.settings(), readSharedSettings(dir)]),
+      reread: () => Promise.all([local.settings().then(shareable), readSharedSettings(dir)]),
     }),
     mind: await level(mind, theirMind, {
       same: sameMind,

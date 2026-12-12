@@ -8,7 +8,8 @@ import type { LLMProfile } from '@/types/settings'
  *
  * Which profile is active and which one reads photos stay behind in each browser:
  * the Qwen and AI Studio backends run on that browser's own logins, so the right
- * choice differs from one browser to the next.
+ * choice differs from one browser to the next. So does the Google account each AI
+ * Studio profile signs in with — see `shareable`.
  *
  * `updatedAt` is what orders two copies, and it has two values below any real
  * time: 0 for settings nobody saved here (the "Default" profile a fresh install
@@ -19,6 +20,32 @@ export interface SharedSettings {
   updatedAt: number
   profiles: LLMProfile[]
   customPrompt: string
+}
+
+/**
+ * The settings as they travel: without the Google account each AI Studio profile
+ * signs in with. That is a slot in this browser's list of signed-in accounts, so
+ * the same number names another account in another browser, or none.
+ */
+export const shareable = (settings: SharedSettings): SharedSettings => ({
+  ...settings,
+  profiles: settings.profiles.map((p) => withAccount(p, undefined)),
+})
+
+/**
+ * Profiles from elsewhere with this browser's accounts on them, by profile id. One
+ * this browser hasn't had gets none, which is the first account.
+ */
+export function keepAccounts(profiles: LLMProfile[], here: LLMProfile[]): LLMProfile[] {
+  const accounts = new Map(here.map((p) => [p.id, p.config.aistudioAuthUser]))
+  return profiles.map((p) => withAccount(p, accounts.get(p.id)))
+}
+
+function withAccount(p: LLMProfile, account: number | undefined): LLMProfile {
+  if (p.config.aistudioAuthUser === account) return p
+  const config = { ...p.config }
+  delete config.aistudioAuthUser
+  return { ...p, config: account === undefined ? config : { ...config, aistudioAuthUser: account } }
 }
 
 /**

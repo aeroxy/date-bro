@@ -11,6 +11,10 @@ const profile = (id: string, model: string): LLMProfile => ({
   name: id,
   config: { backend: 'openai', base_url: 'https://x.invalid/v1', model },
 })
+const signedIn = (id: string, model: string, account: number): LLMProfile => ({
+  ...profile(id, model),
+  config: { ...profile(id, model).config, aistudioAuthUser: account },
+})
 
 // The three keys below are the storage layout in `wiki/architecture.md`; spelling
 // them out here is what makes a rename fail this test rather than a user.
@@ -153,6 +157,36 @@ describe('saveAllSettings with the draft it was loaded from', () => {
     expect(shared.customPrompt).toBe('mine')
   })
 
+  test("keeps this browser's accounts on the folder's copy, and the draft's where it changed one", async () => {
+    seed()
+    const base = {
+      profiles: [signedIn('text', 'text-model', 2), signedIn('vision', 'vision-model', 1)],
+      customPrompt: '',
+    }
+    store.dateBroLLMProfiles = base.profiles
+    // Saved in another browser and not pulled here yet. The folder carries no account.
+    folderHooks.settings = async () => ({
+      updatedAt: Date.now() + 60_000,
+      profiles: [profile('text', 'edited there'), profile('vision', 'vision-model')],
+      customPrompt: '',
+    })
+    try {
+      await saveAllSettings({
+        profiles: [base.profiles[0]!, signedIn('vision', 'vision-model', 0)],
+        activeId: 'text',
+        settings: { customPrompt: '' },
+        base,
+      })
+    } finally {
+      folderHooks.settings = undefined
+    }
+
+    expect(store.dateBroLLMProfiles).toEqual([
+      signedIn('text', 'edited there', 2),
+      signedIn('vision', 'vision-model', 0),
+    ])
+  })
+
   test('an active profile the merge dropped falls back to the first', async () => {
     seed()
     const base = { profiles: [profile('text', 'text-model'), profile('vision', 'vision-model')], customPrompt: '' }
@@ -179,6 +213,17 @@ describe('replaceSharedSettings', () => {
     // Which profile is active and which reads photos belong to this browser.
     expect(store.dateBroActiveProfileId).toBe('text')
     expect(store.dateBroSettings).toEqual({ customPrompt: 'theirs', photoProfileId: 'vision' })
+  })
+
+  test('keeps the Google account each AI Studio profile signs in with here', async () => {
+    seed()
+    store.dateBroLLMProfiles = [signedIn('text', 'text-model', 2), profile('vision', 'vision-model')]
+    await replaceSharedSettings({
+      updatedAt: 42,
+      customPrompt: '',
+      profiles: [profile('text', 'edited there'), profile('new', 'x')],
+    })
+    expect(store.dateBroLLMProfiles).toEqual([signedIn('text', 'edited there', 2), profile('new', 'x')])
   })
 
   test('refuses a copy older than the one stored, which a Save made while a sync ran', async () => {
