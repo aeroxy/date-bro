@@ -52,6 +52,12 @@ interface Kept {
   handle: FileSystemDirectoryHandle
   /** What to call it on screen: a handle can't say where on disk it is. */
   label: string
+  /**
+   * Picked, and the sync that joins it not finished yet. Kept, so that a join that
+   * failed, or a page closed before it ended, is done by the next sync rather than
+   * left to "newer wins", which keeps one browser's profiles and drops the other's.
+   */
+  joining?: boolean
 }
 
 let keptDb: Promise<IDBPDatabase> | null = null
@@ -261,16 +267,24 @@ function fail(link: Link, e: unknown) {
  * A sync with the folder it was asked for, or none if that folder has been
  * replaced since: the window's focus coming back as the picker closes queues one
  * for the old folder, which must not run against the new one ahead of its join.
+ *
+ * The join, until one has finished: see `Kept.joining`.
  */
-async function sync(link: Link, join: boolean): Promise<void> {
+async function sync(link: Link): Promise<void> {
   if (active !== link) return
+  const join = link.joining === true
   // Not on every refocus once synced: the line flickering to "Syncing…" and back
   // each time would say nothing.
   if (join || status.state !== 'synced') show({ state: 'syncing', folder: link.label })
   try {
     // What it changes here is announced as it lands: see `announce`.
     await syncFolder(link.dir, local, { join })
-    if (active === link) show({ state: 'synced', folder: link.label, at: Date.now() })
+    if (active !== link) return
+    if (join) {
+      link.joining = false
+      await keep({ handle: link.handle, label: link.label })
+    }
+    show({ state: 'synced', folder: link.label, at: Date.now() })
   } catch (e) {
     fail(link, e)
   }
@@ -285,7 +299,7 @@ export function syncFolderNow(): Promise<void> {
   syncWaiting = true
   return serial(() => {
     syncWaiting = false
-    return sync(link, false)
+    return sync(link)
   })
 }
 
@@ -306,7 +320,7 @@ export function startFolderSync(): Promise<void> {
       return show({ state: 'needs-access', folder: link.label })
     }
     const linked = activate(link)
-    await serial(() => sync(linked, false))
+    await serial(() => sync(linked))
   })()
   return starting
 }
@@ -335,10 +349,10 @@ export async function chooseFolder(): Promise<void> {
   }
   const ours = picked.name === FOLDER_NAME || (await isDateBroFolder(handleDir(picked)))
   const handle = ours ? picked : await picked.getDirectoryHandle(FOLDER_NAME, { create: true })
-  const link = { handle, label: ours ? picked.name : `${picked.name}/${FOLDER_NAME}` }
+  const link = { handle, label: ours ? picked.name : `${picked.name}/${FOLDER_NAME}`, joining: true }
   await keep(link)
   const linked = activate(link)
-  await serial(() => sync(linked, true))
+  await serial(() => sync(linked))
 }
 
 /**
@@ -350,7 +364,7 @@ export async function allowFolder(): Promise<void> {
   if (!link) return
   if ((await permissions(link.handle).requestPermission({ mode: 'readwrite' })) !== 'granted') return
   const linked = activate(link)
-  await serial(() => sync(linked, false))
+  await serial(() => sync(linked))
 }
 
 /** Stops syncing. Nothing is deleted, here or in the folder. */

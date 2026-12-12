@@ -150,16 +150,29 @@ export function SettingsModal({
   // modal included, shows up here at once, merged with whatever is being edited.
   useEffect(() => {
     if (!open) return
-    return onFolderPull(({ settings }) => {
+    // A read that lands after the modal closed belongs to that opening, not to
+    // the draft the next one loads.
+    let live = true
+    const stop = onFolderPull(({ settings }) => {
       if (!settings) return
       void getSharedSettings().then((latest) => {
         const was = base.current
-        if (!was) return
+        if (!live || !was) return
         base.current = { profiles: latest.profiles, customPrompt: latest.customPrompt }
-        setProfiles((draft) => mergeProfiles(was.profiles, draft, latest.profiles))
+        // Nothing left would leave nothing to show. Only a browser whose settings
+        // were never saved, and that nothing has asked for a profile yet, can bring
+        // that: the draft stays, and a Save keeps it.
+        setProfiles((draft) => {
+          const merged = mergeProfiles(was.profiles, draft, latest.profiles)
+          return merged.length ? merged : draft
+        })
         setCustomPrompt((draft) => (draft === was.customPrompt ? latest.customPrompt : draft))
       })
     })
+    return () => {
+      live = false
+      stop()
+    }
   }, [open])
 
   // That merge can take away the profile on screen (deleted in the other browser,

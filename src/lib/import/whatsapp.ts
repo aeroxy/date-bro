@@ -87,6 +87,12 @@ export async function fetchWhatsApp(args: FetchArgs) {
   // Encryption notices, group housekeeping, and messages whose keys never
   // arrived. None of them are things either person said.
   const SKIP = new Set(['e2e_notification', 'ciphertext', 'gp2', 'protocol', 'notification_template', 'groups_v4_invite'])
+  // A photo sent in HD arrives twice: the SD copy (`SD_IMAGE_PARENT`) and the
+  // HD one as its own message (`HD_IMAGE_CHILD`), which WhatsApp's own UI folds
+  // into the parent's "HD" badge. Emitting both put every HD photo in twice.
+  // Matched on the suffix so the other children the protocol pairs the same
+  // way — `HD_VIDEO_CHILD`, `MOTION_PHOTO_CHILD` — fold into their parent too.
+  const kept = (m: any) => !SKIP.has(m.type) && !String(m.pairedMediaType || '').endsWith('_CHILD')
 
   const clock = (secs: number) => {
     const s = Math.round(Number(secs) || 0)
@@ -122,7 +128,9 @@ export async function fetchWhatsApp(args: FetchArgs) {
   // Pages arrive newest-first, which is what makes `last` the cheap direction.
   const deadline = Date.now() + args.budgetMs
   while (!st.done && Date.now() < deadline) {
-    if (args.last && chat.msgs.getModelsArray().length >= args.last) {
+    // Counted as the list below keeps them, so "last 50" isn't 50 less whatever
+    // it skips.
+    if (args.last && chat.msgs.getModelsArray().filter(kept).length >= args.last) {
       st.done = true
       break
     }
@@ -153,13 +161,7 @@ export async function fetchWhatsApp(args: FetchArgs) {
     const key = String(m.id)
     if (st.sent.has(key)) continue
     st.sent.add(key)
-    if (SKIP.has(m.type)) continue
-    // A photo sent in HD arrives twice: the SD copy (`SD_IMAGE_PARENT`) and the
-    // HD one as its own message (`HD_IMAGE_CHILD`), which WhatsApp's own UI folds
-    // into the parent's "HD" badge. Emitting both put every HD photo in twice.
-    // Matched on the suffix so the other children the protocol pairs the same
-    // way — `HD_VIDEO_CHILD`, `MOTION_PHOTO_CHILD` — fold into their parent too.
-    if (String(m.pairedMediaType || '').endsWith('_CHILD')) continue
+    if (!kept(m)) continue
     const q = m.quotedMsg
     messages.push({
       id: key,
