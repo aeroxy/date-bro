@@ -734,8 +734,10 @@ see [sync/](#sync)). `applyPeopleChanges(changes)` is the sync's way in: deletio
 reason, then every put and delete in **one transaction**, numbered on the way in as `saveDate`
 numbers. Each lands **only over an older copy**, checked inside that transaction, because the person
 may have been saved here since the sync read them; a deletion likewise removes only a copy saved at or
-before it. Nor does a put land under a deletion at or after its stamp, read just before the transaction
-opens: a person deleted while the sync ran has no record left to compare, and would come back.
+before it. Nor does a put land under a deletion at or after its stamp: a person deleted while the sync
+ran has no record left to compare, and would come back. The map is read just before the transaction
+opens, in turn with its writes, so a delete lands wholly before the two (and is read) or wholly after
+(and removes what the sync put).
 
 ## `transcript.ts`
 

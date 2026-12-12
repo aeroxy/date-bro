@@ -325,13 +325,21 @@ export async function listDeletions(): Promise<Tombstone[]> {
 
 /**
  * Queued for the reason `saveMind` is: a read-modify-write of one key, which two
- * writers interleaving would lose one of. `.catch` on the tail, so a failed write
- * still rejects for its caller and leaves the queue usable.
+ * writers interleaving would lose one of. `applyPeopleChanges` takes a turn as
+ * well, so that no delete lands between its read of the map and its transaction.
+ * `.catch` on the tail, so a failed write still rejects for its caller and leaves
+ * the queue usable.
  */
 let deletionWrites: Promise<unknown> = Promise.resolve()
 
+function onDeletions<T>(work: () => Promise<T>): Promise<T> {
+  const run = deletionWrites.then(work)
+  deletionWrites = run.catch(() => {})
+  return run
+}
+
 function changeDeletions(bury: Tombstone[], unbury: string[]): Promise<void> {
-  const write = deletionWrites.then(async () => {
+  return onDeletions(async () => {
     const stored = (await chrome.storage.local.get(DELETED_KEY))[DELETED_KEY] as
       | Record<string, number>
       | undefined
@@ -340,8 +348,6 @@ function changeDeletions(bury: Tombstone[], unbury: string[]): Promise<void> {
     for (const t of bury) next[t.id] = Math.max(next[t.id] ?? 0, t.deletedAt)
     await chrome.storage.local.set({ [DELETED_KEY]: next })
   })
-  deletionWrites = write.catch(() => {})
-  return write
 }
 
 // The deletion is recorded before the record goes. Half-landed that way round,
@@ -377,19 +383,24 @@ export async function deleteDate(id: string): Promise<void> {
 export async function applyPeopleChanges({ put, remove, bury, unbury }: PeopleChanges): Promise<void> {
   if (bury.length || unbury.length) await changeDeletions(bury, unbury)
   if (!put.length && !remove.length) return
-  // Read before the transaction opens: an await on anything else inside it ends it.
-  const deleted = new Map((await listDeletions()).map((t) => [t.id, t.deletedAt]))
-  const tx = (await db()).transaction('dates', 'readwrite')
-  await Promise.all([
-    ...put.map(async (record) => {
-      if ((deleted.get(record.id) ?? -1) >= record.updatedAt) return
-      const here = await tx.store.get(record.id)
-      if (!here || here.updatedAt < record.updatedAt) await tx.store.put(numberTurns(record))
-    }),
-    ...remove.map(async ({ id, deletedAt }) => {
-      const here = await tx.store.get(id)
-      if (here && here.updatedAt <= deletedAt) await tx.store.delete(id)
-    }),
-    tx.done,
-  ])
+  // In turn with the deletion map's writes, so a delete made here meanwhile lands
+  // wholly before this, and is read below, or wholly after, and removes what this
+  // put. Read before the transaction opens: an await on anything else inside it
+  // ends it.
+  await onDeletions(async () => {
+    const deleted = new Map((await listDeletions()).map((t) => [t.id, t.deletedAt]))
+    const tx = (await db()).transaction('dates', 'readwrite')
+    await Promise.all([
+      ...put.map(async (record) => {
+        if ((deleted.get(record.id) ?? -1) >= record.updatedAt) return
+        const here = await tx.store.get(record.id)
+        if (!here || here.updatedAt < record.updatedAt) await tx.store.put(numberTurns(record))
+      }),
+      ...remove.map(async ({ id, deletedAt }) => {
+        const here = await tx.store.get(id)
+        if (here && here.updatedAt <= deletedAt) await tx.store.delete(id)
+      }),
+      tx.done,
+    ])
+  })
 }
