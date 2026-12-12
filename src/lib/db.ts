@@ -366,8 +366,10 @@ export async function deleteDate(id: string): Promise<void> {
  *
  * Each record lands only over an older copy, checked inside that transaction:
  * the person may have been saved here since the sync read them, and that save is
- * newer than anything the sync chose. A deletion likewise removes only a copy
- * saved at or before it.
+ * newer than anything the sync chose. Nor where they have been deleted since, at
+ * or after the copy's stamp: with no record left to compare, a delete made while
+ * the sync ran would otherwise be undone by it. A deletion likewise removes only
+ * a copy saved at or before it.
  *
  * Numbered on the way in, as `saveDate` does, so a copy from a build that never
  * numbered its turns is stored with them.
@@ -375,9 +377,12 @@ export async function deleteDate(id: string): Promise<void> {
 export async function applyPeopleChanges({ put, remove, bury, unbury }: PeopleChanges): Promise<void> {
   if (bury.length || unbury.length) await changeDeletions(bury, unbury)
   if (!put.length && !remove.length) return
+  // Read before the transaction opens: an await on anything else inside it ends it.
+  const deleted = new Map((await listDeletions()).map((t) => [t.id, t.deletedAt]))
   const tx = (await db()).transaction('dates', 'readwrite')
   await Promise.all([
     ...put.map(async (record) => {
+      if ((deleted.get(record.id) ?? -1) >= record.updatedAt) return
       const here = await tx.store.get(record.id)
       if (!here || here.updatedAt < record.updatedAt) await tx.store.put(numberTurns(record))
     }),

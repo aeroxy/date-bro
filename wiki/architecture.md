@@ -120,7 +120,7 @@ Plus one background → app page broadcast, `QWEN_CHAT_THINKING` (`{ requestId, 
 | `chrome.storage.local` | `dateBroImportLast` | the "last N messages" the previous import fetched with; blank (the default) means the whole history |
 | `chrome.storage.local` | `qwen_device_id` | cached device id for the Qwen fingerprint |
 | `chrome.storage.local` | `dateBroDeleted` | `{ [id]: deletedAt }` for every person deleted, here or in a browser sharing the sync folder, written before the record goes, so a copy from before the delete can't bring them back — see [lib.md](lib.md#dbts) |
-| IndexedDB `date-bro-folder` v1 | `link`, key `folder` | `{ handle, label }`: the linked sync folder's `FileSystemDirectoryHandle` (a handle can be kept only in IndexedDB) and what to call it on screen. A database of its own, because a new store in `date-bro` would mean a version upgrade — see [lib.md](lib.md#sync) |
+| IndexedDB `date-bro-folder` v1 | `link`, key `folder` | `{ handle, label, joining? }`: the linked sync folder's `FileSystemDirectoryHandle` (a handle can be kept only in IndexedDB), what to call it on screen, and whether its first join is still to finish (set at the pick, cleared when one does). A database of its own, because a new store in `date-bro` would mean a version upgrade — see [lib.md](lib.md#sync) |
 
 **The sync folder.** A folder the user links (Settings → *Sync folder*) holds a copy of everything
 above that belongs to the user, as plain JSON, kept in step with this browser ([lib.md](lib.md#sync)):

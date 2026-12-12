@@ -58,8 +58,9 @@ export interface Local {
   settings(): Promise<SharedSettings>
   mind(): Promise<Mind>
   applyPeople(changes: PeopleChanges): Promise<void>
-  replaceSettings(settings: SharedSettings): Promise<boolean>
-  restoreMind(mind: Mind): Promise<boolean>
+  /** With `base`, only over the copy stamped that: see `level`'s join. */
+  replaceSettings(settings: SharedSettings, base?: number): Promise<boolean>
+  restoreMind(mind: Mind, base?: number): Promise<boolean>
 }
 
 /** What a sync changed here, for whatever is holding the old copies. */
@@ -231,7 +232,7 @@ async function level<T extends { updatedAt: number }>(
   rules: {
     same: (a: T, b: T) => boolean
     join?: (a: T, b: T) => T
-    take: (copy: T) => Promise<boolean>
+    take: (copy: T, base?: number) => Promise<boolean>
     write: (copy: T) => Promise<boolean>
     /** Both copies as they stand now: this browser's, then the folder's. */
     reread: () => Promise<[T, T | null]>
@@ -257,10 +258,16 @@ async function level<T extends { updatedAt: number }>(
   }
   if (rules.join && ours.updatedAt > 0 && theirs.updatedAt > 0) {
     const joined = rules.join(ours, theirs)
-    const took = await rules.take(joined)
+    // Only over the copy it was built from. A Save landing after that was read is
+    // one the join never saw, however the stamps fall: the join is stamped when it
+    // is made, after the Save, and taken over it would put it nowhere.
+    const took = await rules.take(joined, ours.updatedAt)
     return took && (await rules.write(joined)) ? true : again(took)
   }
-  if (theirs.updatedAt >= ours.updatedAt) return (await rules.take(theirs)) || again(false)
+  // On a join, from the seed: over the seed alone, for the same reason.
+  if (theirs.updatedAt >= ours.updatedAt) {
+    return (await rules.take(theirs, rules.join ? ours.updatedAt : undefined)) || again(false)
+  }
   return (await rules.write(ours)) ? false : again(false)
 }
 
@@ -300,14 +307,14 @@ export async function syncFolder(dir: Dir, local: Local, { join = false } = {}):
     settings: await level(settings, theirSettings, {
       same: sameSettings,
       join: join ? (a, b) => joinSettings(a, b, now) : undefined,
-      take: (copy) => local.replaceSettings(copy),
+      take: (copy, base) => local.replaceSettings(copy, base),
       write: (copy) => writeSettings(dir, copy),
       reread: () => Promise.all([local.settings(), readSharedSettings(dir)]),
     }),
     mind: await level(mind, theirMind, {
       same: sameMind,
       join: join ? (a, b) => joinMinds(a, b, now) : undefined,
-      take: (copy) => local.restoreMind(copy),
+      take: (copy, base) => local.restoreMind(copy, base),
       write: (copy) => writeMind(dir, copy),
       reread: () => Promise.all([local.mind(), readMind(dir)]),
     }),

@@ -86,13 +86,13 @@ function browser(
         if (here && here.updatedAt <= t.deletedAt) state.dates.delete(t.id)
       }
     },
-    replaceSettings: async (copy) => {
-      if (state.settings.updatedAt > copy.updatedAt) return false
+    replaceSettings: async (copy, base) => {
+      if (base === undefined ? state.settings.updatedAt > copy.updatedAt : state.settings.updatedAt !== base) return false
       state.settings = copy
       return true
     },
-    restoreMind: async (copy) => {
-      if (state.mind.updatedAt > copy.updatedAt) return false
+    restoreMind: async (copy, base) => {
+      if (base === undefined ? state.mind.updatedAt > copy.updatedAt : state.mind.updatedAt !== base) return false
       state.mind = copy
       return true
     },
@@ -199,12 +199,12 @@ describe('linking a folder', () => {
     for (const here of [saved, seed]) {
       const replace = here.local.replaceSettings
       let calls = 0
-      here.local.replaceSettings = async (copy) => {
+      here.local.replaceSettings = async (copy, base) => {
         if (++calls === 1) {
           const ids = here.state.settings.updatedAt ? ['b', 'c'] : ['mine']
           here.state.settings = { updatedAt: Date.now() + 60_000, profiles: ids.map(profile), customPrompt: '' }
         }
-        return replace(copy)
+        return replace(copy, base)
       }
     }
     const ids = (profiles: LLMProfile[]) => profiles.map((p) => p.id).sort()
@@ -219,6 +219,25 @@ describe('linking a folder', () => {
     await syncFolder(g.dir, seed.local, { join: true })
     expect(ids(seed.state.settings.profiles)).toEqual(['a', 'mine'])
     expect(ids(g.json('settings.json').profiles as LLMProfile[])).toEqual(['a', 'mine'])
+  })
+
+  test('a Settings Save made here after the join read this browser is joined too', async () => {
+    const f = folder()
+    await pushSaved(f.dir, { kind: 'settings', value: { updatedAt: 5, profiles: [profile('a')], customPrompt: '' } })
+    const b = browser([], { updatedAt: 6, profiles: [profile('b')], customPrompt: '' })
+    // The Save lands just after the sync read this browser, and is older than the
+    // join, which is stamped when it is made.
+    const settings = b.local.settings
+    let reads = 0
+    b.local.settings = async () => {
+      const read = await settings()
+      if (++reads === 1) b.state.settings = { updatedAt: 7, profiles: [profile('b'), profile('c')], customPrompt: '' }
+      return read
+    }
+    await syncFolder(f.dir, b.local, { join: true })
+    const ids = (profiles: LLMProfile[]) => profiles.map((p) => p.id).sort()
+    expect(ids(b.state.settings.profiles)).toEqual(['a', 'b', 'c'])
+    expect(ids(f.json('settings.json').profiles as LLMProfile[])).toEqual(['a', 'b', 'c'])
   })
 
   test("doesn't join outside a link: the copy saved last wins", async () => {

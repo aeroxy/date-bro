@@ -147,13 +147,13 @@ const local: Local = {
     await applyPeopleChanges({ ...changes, put })
     if (put.length || changes.remove.length) announce({ put: put.map((r) => r.id), remove: changes.remove })
   },
-  replaceSettings: async (settings) => {
-    const took = await replaceSharedSettings(settings)
+  replaceSettings: async (settings, base) => {
+    const took = await replaceSharedSettings(settings, base)
     if (took) announce({ settings: true })
     return took
   },
-  restoreMind: async (mind) => {
-    const took = await restoreMind(mind)
+  restoreMind: async (mind, base) => {
+    const took = await restoreMind(mind, base)
     if (took) announce({ mind: true })
     return took
   },

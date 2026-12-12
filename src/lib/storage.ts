@@ -173,10 +173,14 @@ export async function saveMind(markdown: string, base?: string): Promise<Mind> {
  * queue, so a run's amendment landing at the same moment goes before it or after
  * it, never through it, and only over an older copy, so an amendment that went
  * first stays. Says whether it wrote.
+ *
+ * With `base`, only over the copy stamped that: a join built from it, which a save
+ * landing meanwhile has to send round again whatever the two stamps say.
  */
-export function restoreMind(mind: Mind): Promise<boolean> {
+export function restoreMind(mind: Mind, base?: number): Promise<boolean> {
   const write = mindWrites.then(async () => {
-    if ((await getMind()).updatedAt > mind.updatedAt) return false
+    const stamp = (await getMind()).updatedAt
+    if (base === undefined ? stamp > mind.updatedAt : stamp !== base) return false
     await chrome.storage.local.set({ [KEYS.mind]: mind })
     return true
   })
@@ -260,16 +264,17 @@ export async function getSharedSettings(): Promise<SharedSettings> {
 /**
  * The folder's shared settings in place of these, keeping its stamp so the two
  * read as the same save afterwards, and only over older ones, so a Save that
- * landed first stays. Says whether it wrote.
+ * landed first stays. Says whether it wrote. With `base`, only over the copy
+ * stamped that, as `restoreMind`.
  *
  * What stays is this browser's own: which profile is active and which reads
  * photos. Either one naming a profile the copy doesn't have falls back the way it
  * does after a delete — `ensureActiveProfile`, `getPhotoConfig`.
  */
-export function replaceSharedSettings(shared: SharedSettings): Promise<boolean> {
+export function replaceSharedSettings(shared: SharedSettings, base?: number): Promise<boolean> {
   return queueSettings(async () => {
     const [current, settings] = await Promise.all([getSharedSettings(), getSettings()])
-    if (current.updatedAt > shared.updatedAt) return false
+    if (base === undefined ? current.updatedAt > shared.updatedAt : current.updatedAt !== base) return false
     await chrome.storage.local.set({
       [KEYS.llmProfiles]: shared.profiles,
       [KEYS.settings]: { ...settings, customPrompt: shared.customPrompt },
