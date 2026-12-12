@@ -187,22 +187,29 @@ async function writePerson(dir: Dir, copy: DateRecord | Tombstone): Promise<void
   await dir.write(personPath(copy.id), JSON.stringify(copy, null, 2))
 }
 
-async function writeSettings(dir: Dir, settings: SharedSettings): Promise<void> {
+/** Whether it landed: a newer copy in the folder stays. */
+async function writeSettings(dir: Dir, settings: SharedSettings): Promise<boolean> {
   const { format, settings: existing } = await readSettings(dir)
   if (format > FOLDER_FORMAT) throw new NewerFolderError()
-  if (existing && existing.updatedAt >= settings.updatedAt) return
+  if (existing && existing.updatedAt >= settings.updatedAt) return false
   await dir.write(SETTINGS, JSON.stringify({ format: FOLDER_FORMAT, ...settings }, null, 2))
+  return true
 }
 
-async function writeMind(dir: Dir, mind: Mind): Promise<void> {
+/** Whether it landed, as `writeSettings`. */
+async function writeMind(dir: Dir, mind: Mind): Promise<boolean> {
   const existing = await readMind(dir)
-  if (existing && existing.updatedAt >= mind.updatedAt) return
+  if (existing && existing.updatedAt >= mind.updatedAt) return false
   await dir.write(MIND, JSON.stringify(mind, null, 2))
+  return true
 }
 
 /** A write made here, copied to the folder as it lands. */
 export async function pushSaved(dir: Dir, saved: Saved): Promise<void> {
-  if (saved.kind === 'settings') return writeSettings(dir, saved.value)
+  if (saved.kind === 'settings') {
+    await writeSettings(dir, saved.value)
+    return
+  }
   // Checked on every write, not only by a sync: another browser's newer build can
   // upgrade the folder between two of this one's syncs.
   if ((await readSettings(dir)).format > FOLDER_FORMAT) throw new NewerFolderError()
@@ -225,7 +232,9 @@ async function level<T extends { updatedAt: number }>(
     same: (a: T, b: T) => boolean
     join?: (a: T, b: T) => T
     take: (copy: T) => Promise<boolean>
-    write: (copy: T) => Promise<void>
+    write: (copy: T) => Promise<boolean>
+    /** Both copies as they stand now: this browser's, then the folder's. */
+    reread: () => Promise<[T, T | null]>
   },
 ): Promise<boolean> {
   if (!theirs) {
@@ -242,8 +251,12 @@ async function level<T extends { updatedAt: number }>(
   if (rules.join && ours.updatedAt > 0 && theirs.updatedAt > 0) {
     const joined = rules.join(ours, theirs)
     const took = await rules.take(joined)
-    await rules.write(joined)
-    return took
+    if (await rules.write(joined)) return took
+    // The folder kept a copy newer than the join: another browser saved while
+    // this one joined. Joined again, with both copies as they now stand, or what
+    // only this side had would be left to the next sync's "newer wins".
+    const [mine, there] = await rules.reread()
+    return (await level(mine, there, rules)) || took
   }
   if (theirs.updatedAt >= ours.updatedAt) return rules.take(theirs)
   await rules.write(ours)
@@ -288,12 +301,14 @@ export async function syncFolder(dir: Dir, local: Local, { join = false } = {}):
       join: join ? (a, b) => joinSettings(a, b, now) : undefined,
       take: (copy) => local.replaceSettings(copy),
       write: (copy) => writeSettings(dir, copy),
+      reread: () => Promise.all([local.settings(), readSharedSettings(dir)]),
     }),
     mind: await level(mind, theirMind, {
       same: sameMind,
       join: join ? (a, b) => joinMinds(a, b, now) : undefined,
       take: (copy) => local.restoreMind(copy),
       write: (copy) => writeMind(dir, copy),
+      reread: () => Promise.all([local.mind(), readMind(dir)]),
     }),
   }
 }
