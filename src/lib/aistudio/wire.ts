@@ -581,7 +581,7 @@ export interface GenerateContentRequestParams {
  *   [1]  contents (`[[part, ...], role][]`)
  *   [2]  safetySettings (categories 7-10, threshold 5 = off)
  *   [3]  generationConfig:
- *          [3]  maxOutputTokens (capped at 32768)
+ *          [3]  maxOutputTokens (the model's own from `ListModels`, 32768 when that didn't load)
  *          [4]  temperature
  *          [5]  topP
  *          [6]  topK
@@ -603,7 +603,9 @@ export function buildGenerateContentRequest(params: GenerateContentRequestParams
     genConfig[idx] = val
   }
 
-  setGen(3, Math.min(32768, info?.maxOutputTokens ?? 32768))
+  // The model's whole limit, as AI Studio's own UI asks for: thinking is spent out
+  // of the same budget, and half of it ran out on long runs at a high level.
+  setGen(3, info?.maxOutputTokens ?? 32768)
   setGen(4, info?.temperature ?? 1)
   setGen(5, info?.topP ?? 0.95)
   const topK = info ? info.topK : 64

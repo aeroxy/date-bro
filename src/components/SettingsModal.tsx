@@ -509,7 +509,7 @@ export function SettingsModal({
                   aistudio.google.com <ExternalLink size={11} />
                 </a>{' '}
                 session — no API key, no cost. Calls AI Studio's GenerateContent RPC directly and
-                keeps a quiet background tab to mint BotGuard tokens (closed after a few idle
+                keeps a quiet background tab to mint BotGuard tokens (closed after ten idle
                 minutes); nothing is saved to your Drive. What you send goes to Google's free tier,
                 which may use it to improve its products. Automating AI Studio is against Google's
                 terms, so use a secondary Google account if you'd rather not risk your main one.
