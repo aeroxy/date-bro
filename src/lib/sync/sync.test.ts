@@ -190,6 +190,37 @@ describe('linking a folder', () => {
     expect(ids(b.state.settings.profiles)).toEqual(['a', 'a2', 'b'])
   })
 
+  test('a Settings Save made here while the join ran is joined too', async () => {
+    const f = folder()
+    await pushSaved(f.dir, { kind: 'settings', value: { updatedAt: 5, profiles: [profile('a')], customPrompt: '' } })
+    const saved = browser([], { updatedAt: 6, profiles: [profile('b')], customPrompt: '' })
+    const seed = browser()
+    // The Save lands just before the sync's own copy does, and is newer than it.
+    for (const here of [saved, seed]) {
+      const replace = here.local.replaceSettings
+      let calls = 0
+      here.local.replaceSettings = async (copy) => {
+        if (++calls === 1) {
+          const ids = here.state.settings.updatedAt ? ['b', 'c'] : ['mine']
+          here.state.settings = { updatedAt: Date.now() + 60_000, profiles: ids.map(profile), customPrompt: '' }
+        }
+        return replace(copy)
+      }
+    }
+    const ids = (profiles: LLMProfile[]) => profiles.map((p) => p.id).sort()
+
+    await syncFolder(f.dir, saved.local, { join: true })
+    expect(ids(saved.state.settings.profiles)).toEqual(['a', 'b', 'c'])
+    expect(ids(f.json('settings.json').profiles as LLMProfile[])).toEqual(['a', 'b', 'c'])
+
+    // From a seed there is nothing to join, until the Save makes it someone's.
+    const g = folder()
+    await pushSaved(g.dir, { kind: 'settings', value: { updatedAt: 5, profiles: [profile('a')], customPrompt: '' } })
+    await syncFolder(g.dir, seed.local, { join: true })
+    expect(ids(seed.state.settings.profiles)).toEqual(['a', 'mine'])
+    expect(ids(g.json('settings.json').profiles as LLMProfile[])).toEqual(['a', 'mine'])
+  })
+
   test("doesn't join outside a link: the copy saved last wins", async () => {
     const f = folder()
     const a = browser([], { updatedAt: 5, profiles: [profile('openai')], customPrompt: '' })

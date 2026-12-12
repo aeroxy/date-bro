@@ -233,9 +233,18 @@ function activate(kept: Kept): Link {
   const link: Link = { ...kept, dir: handleDir(kept.handle) }
   active = link
   waiting = null
-  folderHooks.saved = (saved) => void serial(() => pushSaved(link.dir, saved)).catch((e) => fail(link, e))
-  folderHooks.mind = () => readMind(link.dir)
-  folderHooks.settings = () => readSharedSettings(link.dir)
+  // Until the join has run, the folder's settings and coach are another browser's
+  // rather than a newer copy of this one's: a Save here built on them would drop
+  // every profile only this browser has, and one pushed over them would drop the
+  // other browser's. Neither happens; the join combines the two. People need no
+  // such care, since every one of them merges on their own.
+  const settled = () => !link.joining
+  folderHooks.saved = (saved) =>
+    void serial(() => (saved.kind === 'person' || settled() ? pushSaved(link.dir, saved) : Promise.resolve())).catch(
+      (e) => fail(link, e),
+    )
+  folderHooks.mind = () => (settled() ? readMind(link.dir) : Promise.resolve(null))
+  folderHooks.settings = () => (settled() ? readSharedSettings(link.dir) : Promise.resolve(null))
   return link
 }
 
