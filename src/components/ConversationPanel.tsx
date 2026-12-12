@@ -62,8 +62,14 @@ export function ConversationPanel({
   onJumped,
 }: {
   record: DateRecord
-  /** `evidence: false` for a change to `turns` that isn't evidence — see `useDates.update`. */
-  onChange: (turns: Turn[], opts?: { evidence?: boolean }) => void
+  /**
+   * A function of the turns as they stand when the change lands, not of the
+   * `record` this render holds: with a folder linked, `update` reads the folder
+   * first, so a second change made meanwhile, or one a newer copy there already
+   * holds, would be written away by a list built from that render.
+   * `evidence: false` for a change to `turns` that isn't evidence — see `useDates.update`.
+   */
+  onChange: (change: (turns: Turn[]) => Turn[], opts?: { evidence?: boolean }) => void
   /** Which coach turn the insight panel is currently showing, if any. */
   viewingAdvice?: string | null
   onOpenAdvice?: (id: string) => void
@@ -232,7 +238,7 @@ export function ConversationPanel({
       note: isNote ? undefined : note.trim() || undefined,
       photo: asPhoto || reader.photo.status === 'read' ? true : undefined,
     }
-    onChange([...record.turns, turn])
+    onChange((turns) => [...turns, turn])
     setText('')
     setNote('')
     reader.clear()
@@ -256,7 +262,7 @@ export function ConversationPanel({
   // the reason adding or deleting one isn't.
   const moveTo = (before: string | null) => {
     if (!movingTurn) return
-    onChange(moveTurn(record.turns, movingTurn.id, before), {
+    onChange((turns) => moveTurn(turns, movingTurn.id, before), {
       evidence: movingTurn.speaker !== 'coach',
     })
     setMoving(null)
@@ -283,7 +289,7 @@ export function ConversationPanel({
             className="text-fg-3 hover:bg-no-soft hover:text-no-strong"
             onClick={() => {
               if (confirm(`Clear all ${record.turns.length} turns? This can't be undone.`)) {
-                onChange([])
+                onChange(() => [])
               }
             }}
           >
@@ -549,7 +555,7 @@ export function ConversationPanel({
                           not something either person said. */}
                       <button
                         onClick={() =>
-                          onChange(record.turns.filter((t) => t.id !== turn.id), {
+                          onChange((turns) => turns.filter((t) => t.id !== turn.id), {
                             evidence: turn.speaker !== 'coach',
                           })
                         }
@@ -695,7 +701,7 @@ export function ConversationPanel({
           record={record}
           onClose={() => setEditing(null)}
           onSave={(updated) => {
-            onChange(record.turns.map((t) => (t.id === updated.id ? updated : t)))
+            onChange((turns) => turns.map((t) => (t.id === updated.id ? updated : t)))
             setEditing(null)
           }}
         />
@@ -710,13 +716,16 @@ export function ConversationPanel({
           onClose={() => setInserting(null)}
           onSave={(created) => {
             if (created.text.trim()) {
-              const next = [...record.turns]
-              // Resolved now, not when the pill was clicked. An anchor that has
-              // since been deleted leaves nothing to sit above, so the entry
-              // appends rather than landing somewhere arbitrary.
-              const at = next.findIndex((t) => t.id === inserting.before)
-              next.splice(at < 0 ? next.length : at, 0, created)
-              onChange(next)
+              const before = inserting.before
+              // Resolved when it lands, not when the pill was clicked. An anchor
+              // that has since been deleted leaves nothing to sit above, so the
+              // entry appends rather than landing somewhere arbitrary.
+              onChange((turns) => {
+                const next = [...turns]
+                const at = next.findIndex((t) => t.id === before)
+                next.splice(at < 0 ? next.length : at, 0, created)
+                return next
+              })
             }
             setInserting(null)
           }}
@@ -729,7 +738,7 @@ export function ConversationPanel({
           record={record}
           onClose={() => setImporting(false)}
           onImport={(turns, mode) => {
-            onChange(mode === 'replace' ? turns : [...record.turns, ...turns])
+            onChange((current) => (mode === 'replace' ? turns : [...current, ...turns]))
             setImporting(false)
           }}
         />

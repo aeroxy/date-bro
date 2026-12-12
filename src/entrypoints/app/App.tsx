@@ -79,13 +79,6 @@ export default function App() {
   const { dates, active, activeId, setActiveId, loaded, loadError, create, update, remove, adoptPulled } =
     useDates()
 
-  // The linked folder, if there is one: picked up again on opening, and the
-  // people a sync brings in put in the rail as they land. The settings and the
-  // coach need nothing here, since every run reads them afresh.
-  useEffect(() => {
-    void startFolderSync()
-    return onFolderPull((pulled) => void adoptPulled(pulled))
-  }, [adoptPulled])
   /**
    * Which tab each person is on. This was one global value, and a global tab
    * belongs to nobody: leaving her on Next move, glancing at his You profile
@@ -319,6 +312,21 @@ export default function App() {
 
   /** Tear down one person's run. `run`'s catch swallows the AbortError. */
   const stop = useCallback((id: string) => runsRef.current.get(id)?.controller.abort(), [])
+
+  // The linked folder, if there is one: picked up again on opening, and the
+  // people a sync brings in put in the rail as they land. The settings and the
+  // coach need nothing here, since every run reads them afresh. Someone deleted
+  // in another browser takes their run and their photo with them, as a delete
+  // here does.
+  useEffect(() => {
+    void startFolderSync()
+    return onFolderPull(async (pulled) => {
+      for (const id of await adoptPulled(pulled)) {
+        stop(id)
+        endPhotoSession(id)
+      }
+    })
+  }, [adoptPulled, stop])
 
   /**
    * One instruction to amend a profile, applied and forgotten.
@@ -796,7 +804,9 @@ export default function App() {
           <ConversationPanel
             key={active.id}
             record={active}
-            onChange={(turns, opts) => persist(update(active.id, { turns }, opts), tab)}
+            onChange={(change, opts) =>
+              persist(update(active.id, (current) => ({ turns: change(current.turns) }), opts), tab)
+            }
             // A coach bubble is the summary; the panel holds the rest of it.
             // Switching tab as well, because a click that visibly changes
             // nothing reads as a dead control — the full version is over there.

@@ -553,7 +553,7 @@ Calls AI Studio's private `MakerSuiteService` RPCs directly via `fetch` from the
 |---|---|
 | `wire.ts` | Pure. `parseListModels` (filters `ListModels` to free chat LLMs using AI Studio's capability/tier flags `m[64]`/`m[77]`/`m[82]`/`m[74]`), `parseListAccounts` (filters `ListAccounts` to actively signed-in sessions), thinking-level wire mapping (`RUb`: Minimal → `4`, Extra High → `6`), `toJspbSchema` (JSON Schema → JSPB `Schema`), `toJspbStruct`/`fromJspbStruct`, `toJspbTools`, `buildContents` (including `part[10]` functionCall + `part[14]` thoughtSignature and merged `part[11]` functionResponse turns), `contentDigestInput`, `buildSapisidAuth`, capability-driven `buildGenerateContentRequest`, streaming JSPB reader (`createStreamReader`, `parseJspb`, `parseErrorStatus`), `readMessage`, `summarizeThoughts`, and error wording |
 | `page.ts` | `aistudioPage(call)`, injected into the background tab (MAIN world) with `op: 'probe' | 'mint'`. Bootstraps a WAA VM per `authUser` via `Waa/Create` (passing the loaded `/js/bg/<key>.js` script key so the bytecode matches `window.botguard.a`), dispatches synthetic mouse events so BotGuard records interaction telemetry, caches the `snapshot` handle (6h TTL), and mints `"!..."` tokens over `{ content: digest }` |
-| `bridge.ts` | `listAIStudioAccounts`, `listAIStudioModels` (cached per `authUser`), `aistudioChat`, and `aistudioChatWithTools`, all from the app page: lazy background tab with 3-minute idle close, `chrome.cookies` `SAPISIDHASH` auth, streaming `fetch` via `response.body.getReader()`, silence watchdog, `AbortSignal`, and a single fresh-VM retry on `403` / permission denied |
+| `bridge.ts` | `listAIStudioAccounts`, `listAIStudioModels` (cached per `authUser`), `aistudioChat`, and `aistudioChatWithTools`, all from the app page: lazy background tab with 3-minute idle close, `chrome.cookies` `SAPISIDHASH` auth, streaming `fetch` via `response.body.getReader()`, silence watchdog, `AbortSignal` (raced against the mint too, whose fetch in the tab has no deadline of its own), and a single fresh-VM retry on `403` / permission denied |
 
 **Request shape.** `buildGenerateContentRequest` constructs AI Studio's positional JSPB array: `[0]` `models/<id>`, `[1]` multi-turn `contents` (`[[parts, 'user' | 'model'], ...]`, inline images in `part[2] = [mediaType, base64]`, text in `part[1]`, function calls in `part[10]` with `part[14]` thoughtSignature, merged function responses in `part[11]`), `[2]` safety settings (categories 7–10, threshold 5 = off), `[3]` generationConfig (maxOutputTokens capped at 32768, temp/topP/topK from `ListModels`, optional `application/json` + JSPB `Schema` at `[7]`/`[8]`, capability-gated `1` at `[13]`/`[45]` — sending `[45]` on models without capability `91` returns `400`, thinking `[1]` or `[1, null, null, level]` at `[16]`), `[4]` BotGuard token, `[5]` native `systemInstruction` (`[[[null, text]], 'user']`), `[6]` tools (function declarations `[[null, [[name, desc, schema], ...]]]` when `tools` is non-empty, or Google Search `[[null, null, null, [null, [[]]]]]` when `search` is on), and `[13]` timezone (`[[null, null, tz]]`) when Search is on. Calling `GenerateContent` directly never touches Drive or AI Studio's UI/localStorage preferences.
 
@@ -870,8 +870,9 @@ so is one not named for the id inside it, which is how a sync client keeps a cla
 (`<id> (conflicted copy).json`). `syncFolder(dir, local, { join })` levels the two: people by
 `mergePeople`, then the settings and the coach by `level`, where the copy saved last wins and **the
 folder wins a tie**. Only never-saved seeds tie, and every browser taking the folder's is what stops
-two of them trading seeds on every sync. `join` is the first sync after a pick and the only one that
-combines. A folder whose `format` is newer than this build's is refused whole (`NewerFolderError`), by
+two of them trading seeds on every sync. Two copies alike but for the stamp leave the newer stamp in the
+folder (a save here whose write didn't land), since it is what the next save anywhere builds past.
+`join` is the first sync after a pick and the only one that combines. A folder whose `format` is newer than this build's is refused whole (`NewerFolderError`), by
 a sync and by every write copied to it, since another browser's newer build can upgrade it between two
 syncs.
 
@@ -890,7 +891,10 @@ same place. It syncs when the app opens and **whenever the window regains focus*
 `visibilitychange`, because two browsers side by side are both visible and only focus moves between
 them. Every folder operation goes through one queue, since each write reads the file before it
 replaces it, and a queued sync is bound to the folder it was queued for: the focus that comes back as
-the picker closes must not sync the new folder ahead of its join. Access can lapse (a browser restart,
+the picker closes must not sync the new folder ahead of its join. That join is kept with the handle
+(`joining`) until one finishes, so a join that fails, or a page closed before it ends, is done by the
+next sync, Try again and Allow included, rather than left to "newer wins", which keeps one browser's
+profiles and drops the other's. Access can lapse (a browser restart,
 unless the user chose "Allow on every visit") and only a click may ask again, so the link pauses at
 `needs-access` until `allowFolder` runs from one; what changed meanwhile is merged by the sync that
 follows. A record from the folder that `normalize` would throw on is dropped at the door. What a sync

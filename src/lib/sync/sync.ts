@@ -232,7 +232,13 @@ async function level<T extends { updatedAt: number }>(
     await rules.write(ours)
     return false
   }
-  if (rules.same(ours, theirs)) return false
+  if (rules.same(ours, theirs)) {
+    // The newer stamp goes to the folder all the same (a copy saved here whose
+    // write didn't land): it is what the next save anywhere builds past, so a
+    // computer whose clock runs behind this one's can't save under it.
+    if (ours.updatedAt > theirs.updatedAt) await rules.write(ours)
+    return false
+  }
   if (rules.join && ours.updatedAt > 0 && theirs.updatedAt > 0) {
     const joined = rules.join(ours, theirs)
     const took = await rules.take(joined)

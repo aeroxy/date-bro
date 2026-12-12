@@ -251,6 +251,16 @@ describe('keeping in step', () => {
     expect(f.writes()).toBe(written)
   })
 
+  test('the same settings saved later here take their stamp to the folder', async () => {
+    const f = folder()
+    const same = { profiles: [profile('p')], customPrompt: '' }
+    await pushSaved(f.dir, { kind: 'settings', value: { updatedAt: 5, ...same } })
+    // Saved again here, and the write to the folder never landed.
+    const a = browser([], { updatedAt: 9, ...same })
+    expect((await syncFolder(f.dir, a.local)).settings).toBe(false)
+    expect(f.json('settings.json').updatedAt).toBe(9)
+  })
+
   test('a copy older than the one in the folder is not written over it', async () => {
     const f = folder()
     await pushSaved(f.dir, { kind: 'person', value: person('ava', 9, { goal: 'newer' }) })

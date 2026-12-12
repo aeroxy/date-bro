@@ -189,13 +189,16 @@ export function useDates() {
    * read again. An edit made while the sync ran is in this list a moment before
    * it is stored, and a fresh read taken in that moment would put it back the
    * way it was. The open person stays open if they are still there.
+   *
+   * Returns the ids it took out of the list.
    */
   const adoptPulled = useCallback(
-    async ({ put, remove }: { put: string[]; remove: Tombstone[] }) => {
-      if (!put.length && !remove.length) return
+    async ({ put, remove }: { put: string[]; remove: Tombstone[] }): Promise<string[]> => {
+      if (!put.length && !remove.length) return []
       const stored = new Map((await listDates()).map((d) => [d.id, d]))
       const here = new Map(datesRef.current.map((d) => [d.id, d]))
       let changed = false
+      const gone: string[] = []
       for (const id of put) {
         const theirs = stored.get(id)
         const mine = here.get(id)
@@ -207,13 +210,15 @@ export function useDates() {
       for (const { id, deletedAt } of remove) {
         if ((here.get(id)?.updatedAt ?? Infinity) <= deletedAt) {
           here.delete(id)
+          gone.push(id)
           changed = true
         }
       }
-      if (!changed) return
+      if (!changed) return gone
       const next = [...here.values()].sort((a, b) => b.updatedAt - a.updatedAt)
       commit(next)
       setActiveId((id) => (id && here.has(id) ? id : (next[0]?.id ?? null)))
+      return gone
     },
     [commit],
   )

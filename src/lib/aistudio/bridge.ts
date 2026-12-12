@@ -185,32 +185,41 @@ async function runFetch(
     let tabId = await ensureTab(options.signal)
     let minted: PageAnswers['mint']
     try {
-      minted = await page(tabId, {
-        op: 'mint',
-        digest,
-        authUser,
-        forceRefresh,
-        waaUrl: WAA_CREATE_URL,
-        waaApiKey: WAA_API_KEY,
-        waaRequestKey: WAA_REQUEST_KEY,
-        defaultApiKey: DEFAULT_MAKERSUITE_API_KEY,
-      })
+      // Raced with Stop: the mint's own fetch in the tab has no deadline, and a
+      // stalled one would otherwise hold the run past the click.
+      minted = await raceAbort(
+        page(tabId, {
+          op: 'mint',
+          digest,
+          authUser,
+          forceRefresh,
+          waaUrl: WAA_CREATE_URL,
+          waaApiKey: WAA_API_KEY,
+          waaRequestKey: WAA_REQUEST_KEY,
+          defaultApiKey: DEFAULT_MAKERSUITE_API_KEY,
+        }),
+        options.signal,
+      )
     } catch (e) {
+      if (options.signal?.aborted) throw abortError()
       // If the tab's BotGuard script rotated or the tab vanished mid-mint, drop
       // it and try once with a fresh background tab.
       if (!forceRefresh && /version mismatch|Couldn't reach|returned nothing/.test((e as Error).message)) {
         await dropTab(tabId)
         tabId = await ensureTab(options.signal)
-        minted = await page(tabId, {
-          op: 'mint',
-          digest,
-          authUser,
-          forceRefresh: true,
-          waaUrl: WAA_CREATE_URL,
-          waaApiKey: WAA_API_KEY,
-          waaRequestKey: WAA_REQUEST_KEY,
-          defaultApiKey: DEFAULT_MAKERSUITE_API_KEY,
-        })
+        minted = await raceAbort(
+          page(tabId, {
+            op: 'mint',
+            digest,
+            authUser,
+            forceRefresh: true,
+            waaUrl: WAA_CREATE_URL,
+            waaApiKey: WAA_API_KEY,
+            waaRequestKey: WAA_REQUEST_KEY,
+            defaultApiKey: DEFAULT_MAKERSUITE_API_KEY,
+          }),
+          options.signal,
+        )
       } else {
         throw e
       }
