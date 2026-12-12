@@ -341,6 +341,11 @@ async function runFetch(
     if (!answer.trim() && toolCalls.length === 0) {
       throw new Error('AI Studio sent back an empty answer.')
     }
+    // The body ended before its outer array closed, and no finish reason came: the
+    // connection dropped mid-answer, and what arrived is only the start of one.
+    if (!stream.closed && finish === undefined) {
+      throw new Error('AI Studio stopped sending partway through the answer. Try again.')
+    }
     return {
       retry: false,
       result: {

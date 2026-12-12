@@ -399,6 +399,7 @@ describe('summarizeThoughts', () => {
 describe('problems', () => {
   test('STOP and no finish reason are clean', () => {
     expect(finishProblem(1)).toBeNull()
+    expect(finishProblem(0)).toBeNull()
     expect(finishProblem(undefined)).toBeNull()
     expect(finishProblem(2)).toContain('output limit')
     expect(finishProblem(3)).toContain('SAFETY')

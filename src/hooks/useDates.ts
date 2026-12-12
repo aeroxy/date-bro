@@ -194,16 +194,23 @@ export function useDates() {
     async ({ put, remove }: { put: string[]; remove: Tombstone[] }) => {
       if (!put.length && !remove.length) return
       const stored = new Map((await listDates()).map((d) => [d.id, d]))
-      const deleted = new Map(remove.map((t) => [t.id, t.deletedAt]))
       const here = new Map(datesRef.current.map((d) => [d.id, d]))
+      let changed = false
       for (const id of put) {
         const theirs = stored.get(id)
         const mine = here.get(id)
-        if (theirs && (!mine || theirs.updatedAt > mine.updatedAt)) here.set(id, theirs)
+        if (theirs && (!mine || theirs.updatedAt > mine.updatedAt)) {
+          here.set(id, theirs)
+          changed = true
+        }
       }
-      for (const [id, deletedAt] of deleted) {
-        if ((here.get(id)?.updatedAt ?? Infinity) <= deletedAt) here.delete(id)
+      for (const { id, deletedAt } of remove) {
+        if ((here.get(id)?.updatedAt ?? Infinity) <= deletedAt) {
+          here.delete(id)
+          changed = true
+        }
       }
+      if (!changed) return
       const next = [...here.values()].sort((a, b) => b.updatedAt - a.updatedAt)
       commit(next)
       setActiveId((id) => (id && here.has(id) ? id : (next[0]?.id ?? null)))

@@ -13,11 +13,13 @@ export type Saved =
  * that writes it, which imports them. `link.ts` fills these in while a folder is
  * linked and usable, and empties them otherwise, so every call is a no-op then.
  *
- * `mind` is the folder's coach, for `saveMind` to merge onto when it is newer
- * than this browser's: an amendment made in another browser that this one hasn't
- * pulled yet would otherwise be written over.
+ * `mind` and `settings` are the folder's copies, for `saveMind` and
+ * `saveAllSettings` to merge onto when they are newer than this browser's: an
+ * amendment or a profile saved in another browser that this one hasn't pulled
+ * yet would otherwise be written over.
  */
 export const folderHooks: {
   saved?: (change: Saved) => void
   mind?: () => Promise<Mind | null>
+  settings?: () => Promise<SharedSettings | null>
 } = {}

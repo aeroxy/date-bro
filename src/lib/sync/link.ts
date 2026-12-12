@@ -12,6 +12,7 @@ import {
   pushSaved,
   readMind,
   readPerson,
+  readSharedSettings,
   syncFolder,
   type Dir,
   type Local,
@@ -135,9 +136,21 @@ const local: Local = {
   },
   settings: getSharedSettings,
   mind: getMind,
-  applyPeople: (changes) => applyPeopleChanges({ ...changes, put: changes.put.filter(readable) }),
-  replaceSettings: replaceSharedSettings,
-  restoreMind,
+  applyPeople: async (changes) => {
+    const put = changes.put.filter(readable)
+    await applyPeopleChanges({ ...changes, put })
+    if (put.length || changes.remove.length) announce({ put: put.map((r) => r.id), remove: changes.remove })
+  },
+  replaceSettings: async (settings) => {
+    const took = await replaceSharedSettings(settings)
+    if (took) announce({ settings: true })
+    return took
+  },
+  restoreMind: async (mind) => {
+    const took = await restoreMind(mind)
+    if (took) announce({ mind: true })
+    return took
+  },
 }
 
 export type FolderStatus =
@@ -175,6 +188,17 @@ export function onFolderPull(watch: (pulled: Pulled) => void): () => void {
   return () => void pullWatchers.delete(watch)
 }
 
+/**
+ * As each part of a sync lands here, not once the sync ends: one that fails after
+ * taking the folder's people (writing the folder's half, say) has still changed
+ * them here, and the next sync, finding nothing left to take, would never say so.
+ * Told even when the folder was unlinked meanwhile: what landed is here either way.
+ */
+function announce(change: Partial<Pulled>) {
+  const pulled: Pulled = { put: [], remove: [], settings: false, mind: false, ...change }
+  for (const watch of pullWatchers) watch(pulled)
+}
+
 interface Link extends Kept {
   dir: Dir
 }
@@ -205,6 +229,7 @@ function activate(kept: Kept): Link {
   waiting = null
   folderHooks.saved = (saved) => void serial(() => pushSaved(link.dir, saved)).catch((e) => fail(link, e))
   folderHooks.mind = () => readMind(link.dir)
+  folderHooks.settings = () => readSharedSettings(link.dir)
   return link
 }
 
@@ -212,6 +237,7 @@ function deactivate() {
   active = null
   folderHooks.saved = undefined
   folderHooks.mind = undefined
+  folderHooks.settings = undefined
 }
 
 function fail(link: Link, e: unknown) {
@@ -242,12 +268,8 @@ async function sync(link: Link, join: boolean): Promise<void> {
   // each time would say nothing.
   if (join || status.state !== 'synced') show({ state: 'syncing', folder: link.label })
   try {
-    const pulled = await syncFolder(link.dir, local, { join })
-    // Told even when the folder was unlinked meanwhile: what the sync wrote here
-    // is here either way.
-    if (pulled.put.length || pulled.remove.length || pulled.settings || pulled.mind) {
-      for (const watch of pullWatchers) watch(pulled)
-    }
+    // What it changes here is announced as it lands: see `announce`.
+    await syncFolder(link.dir, local, { join })
     if (active === link) show({ state: 'synced', folder: link.label, at: Date.now() })
   } catch (e) {
     fail(link, e)
