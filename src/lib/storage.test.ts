@@ -2,7 +2,7 @@
 /// <reference types="bun" />
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 
-import { getPhotoConfig } from './storage'
+import { getMind, getPhotoConfig, getSharedSettings, replaceSharedSettings, restoreMind, saveAllSettings } from './storage'
 import type { LLMProfile } from '@/types/settings'
 
 const profile = (id: string, model: string): LLMProfile => ({
@@ -26,7 +26,9 @@ beforeEach(() => {
   ;(globalThis as { chrome?: unknown }).chrome = {
     storage: {
       local: {
-        get: async (key: string) => ({ [key]: store[key] }),
+        // A key or a list of them, and only the ones present, as Chrome answers.
+        get: async (keys: string | string[]) =>
+          Object.fromEntries([keys].flat().filter((k) => k in store).map((k) => [k, store[k]])),
         set: async (items: Record<string, unknown>) => void Object.assign(store, items),
       },
     },
@@ -51,5 +53,90 @@ describe('getPhotoConfig', () => {
   test('falls back to the active profile when the chosen one has been deleted', async () => {
     seed('gone')
     expect((await getPhotoConfig()).model).toBe('text-model')
+  })
+})
+
+describe('the settings stamp', () => {
+  test('is 0 for settings nobody saved, so the seeded Default loses to any real ones', async () => {
+    store = { dateBroLLMProfiles: [profile('Default', '')] }
+    expect((await getSharedSettings()).updatedAt).toBe(0)
+  })
+
+  test('is 1 for settings saved before the stamp existed', async () => {
+    seed()
+    expect((await getSharedSettings()).updatedAt).toBe(1)
+  })
+
+  test('is the time of the last Save from then on', async () => {
+    seed()
+    const before = Date.now()
+    await saveAllSettings({ profiles: [profile('text', 'm')], activeId: 'text', settings: { customPrompt: 'hi' } })
+    const shared = await getSharedSettings()
+    expect(shared.updatedAt).toBeGreaterThanOrEqual(before)
+    expect(shared.customPrompt).toBe('hi')
+  })
+
+  test('goes past the stored one, even when this clock is behind the machine that stamped it', async () => {
+    seed()
+    const ahead = Date.now() + 60_000
+    store.dateBroSettingsUpdatedAt = ahead
+    await saveAllSettings({ profiles: [profile('text', 'm')], activeId: 'text', settings: { customPrompt: '' } })
+    expect((await getSharedSettings()).updatedAt).toBe(ahead + 1)
+  })
+})
+
+describe('saveAllSettings with the draft it was loaded from', () => {
+  test('keeps what was stored meanwhile wherever the draft left it alone', async () => {
+    seed()
+    const base = { profiles: [profile('text', 'text-model'), profile('vision', 'vision-model')], customPrompt: '' }
+    // A sync while the modal was open: vision edited and a profile added elsewhere.
+    store.dateBroLLMProfiles = [profile('text', 'text-model'), profile('vision', 'v2'), profile('new', 'n')]
+    store.dateBroSettings = { customPrompt: 'synced' }
+
+    await saveAllSettings({
+      profiles: [profile('text', 'edited here'), profile('vision', 'vision-model')],
+      activeId: 'text',
+      settings: { customPrompt: '' },
+      base,
+    })
+
+    const shared = await getSharedSettings()
+    expect(shared.profiles.map((p) => p.config.model)).toEqual(['edited here', 'v2', 'n'])
+    expect(shared.customPrompt).toBe('synced')
+  })
+})
+
+describe('replaceSharedSettings', () => {
+  test("takes the copy's profiles, house rules and stamp, and keeps this browser's own choices", async () => {
+    seed('vision')
+    await replaceSharedSettings({ updatedAt: 42, customPrompt: 'theirs', profiles: [profile('other', 'x')] })
+
+    expect(await getSharedSettings()).toEqual({
+      updatedAt: 42,
+      customPrompt: 'theirs',
+      profiles: [profile('other', 'x')],
+    })
+    // Which profile is active and which reads photos belong to this browser.
+    expect(store.dateBroActiveProfileId).toBe('text')
+    expect(store.dateBroSettings).toEqual({ customPrompt: 'theirs', photoProfileId: 'vision' })
+  })
+
+  test('refuses a copy older than the one stored, which a Save made while a sync ran', async () => {
+    seed()
+    store.dateBroSettingsUpdatedAt = 50
+    expect(await replaceSharedSettings({ updatedAt: 42, customPrompt: 'older', profiles: [] })).toBe(false)
+    expect((await getSharedSettings()).customPrompt).toBe('')
+    expect(await replaceSharedSettings({ updatedAt: 50, customPrompt: 'same moment', profiles: [] })).toBe(true)
+  })
+})
+
+describe('restoreMind', () => {
+  test('takes a newer copy whole, and refuses an older one', async () => {
+    seed()
+    const mind = { markdown: '## A\n\nB', updatedAt: 9, forked: ['A'] }
+    expect(await restoreMind(mind)).toBe(true)
+    expect(await getMind()).toEqual(mind)
+    expect(await restoreMind({ markdown: 'older', updatedAt: 5, forked: [] })).toBe(false)
+    expect((await getMind()).markdown).toBe(mind.markdown)
   })
 })

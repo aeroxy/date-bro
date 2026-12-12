@@ -14,7 +14,7 @@ date-bro/
 │   ├── components/              # UI, with ui/ holding the design-system primitives
 │   ├── coach/                   # knowledge.ts, prompts.ts, schemas.ts, run.ts, photo.ts
 │   ├── hooks/useDates.ts
-│   ├── lib/                     # llm-client, agent, storage, db, transcript, image, cn, qwen/, aistudio/, tools/, import/
+│   ├── lib/                     # llm-client, agent, storage, db, transcript, image, cn, qwen/, aistudio/, tools/, import/, sync/
 │   ├── types/                   # date, coach, settings, globals
 │   └── assets/index.css         # Design tokens (@theme) + editorial layer
 ├── public/assets/icon.svg       # Toolbar icon master → icon-{16,32,48,128}.png
@@ -114,10 +114,28 @@ Plus one background → app page broadcast, `QWEN_CHAT_THINKING` (`{ requestId, 
 | `chrome.storage.local` | `dateBroLLMProfiles` | `LLMProfile[]` |
 | `chrome.storage.local` | `dateBroActiveProfileId` | `string` |
 | `chrome.storage.local` | `dateBroSettings` | `CoachSettings` (the house-rules prompt, and `photoProfileId` — which profile reads photos; unset means the active one) |
+| `chrome.storage.local` | `dateBroSettingsUpdatedAt` | when the profiles and house rules were last saved, here or in the browser they came from through the sync folder: what orders this copy against the folder's. Absent means derived (`1` if `dateBroSettings` exists, else `0`), so a seeded Default never outranks real settings — see [lib.md](lib.md#storagets) |
 | `chrome.storage.local` | `dateBroCoachMind` | `Mind` — the coach itself: its identity, its whole playbook, and what it has learned. Not a `DateRecord` field precisely because every record shares it; see [coach.md](coach.md#mindts) |
 | `chrome.storage.local` | `dateBroLastOpened` | last-selected date id, so the app reopens where you left it |
 | `chrome.storage.local` | `dateBroImportLast` | the "last N messages" the previous import fetched with; blank (the default) means the whole history |
 | `chrome.storage.local` | `qwen_device_id` | cached device id for the Qwen fingerprint |
+| `chrome.storage.local` | `dateBroDeleted` | `{ [id]: deletedAt }` for every person deleted, here or in a browser sharing the sync folder, written before the record goes, so a copy from before the delete can't bring them back — see [lib.md](lib.md#dbts) |
+| IndexedDB `date-bro-folder` v1 | `link`, key `folder` | `{ handle, label }`: the linked sync folder's `FileSystemDirectoryHandle` (a handle can be kept only in IndexedDB) and what to call it on screen. A database of its own, because a new store in `date-bro` would mean a version upgrade — see [lib.md](lib.md#sync) |
+
+**The sync folder.** A folder the user links (Settings → *Sync folder*) holds a copy of everything
+above that belongs to the user, as plain JSON, kept in step with this browser ([lib.md](lib.md#sync)):
+
+```
+settings.json    { format, updatedAt, profiles, customPrompt }
+mind.json        the coach, as dateBroCoachMind holds it
+dates/<id>.json  a person, or { id, deletedAt } once deleted
+```
+
+One file per person, so two browsers working on different people never write the same file, and a
+sync client (Dropbox, iCloud Drive) moves only what changed. What stays behind belongs to the
+browser, not the user: the active profile (`dateBroActiveProfileId`) and the photo reader
+(`photoProfileId` inside `dateBroSettings`), because the Qwen and AI Studio backends run on that
+browser's own logins, plus `dateBroLastOpened`, `dateBroImportLast` and `qwen_device_id`.
 
 `normalize` in `lib/db.ts` runs its migrations and then `numberTurns`, on every read, under the same
 rule: **derive everything, mint nothing** — with one deliberate exception, the last step, where the

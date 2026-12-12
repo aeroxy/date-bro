@@ -671,8 +671,38 @@ it. Both writers pass one — the editor its `loaded` snapshot, `suggestMove` th
 amendment on — so a run finishing while the editor is open no longer loses its amendment to the Save
 that follows. Writes are also **queued** through a promise chain: `chrome.storage.local` has no
 compare-and-set, so this is a read-modify-write across two await points and two interleaved would lose
-one. A chain suffices because both writers live in the app page; record updates write IndexedDB
-`dates` and never touch this key, so there is nothing else to serialize against.
+one. A chain suffices because every writer lives in the app page (the sync's `restoreMind` too); record
+updates write IndexedDB `dates` and never touch this key, so there is nothing else to serialize
+against.
+
+With a sync folder linked, the copy merged onto is the newer of this browser's and the folder's
+(`folderHooks.mind`), so an amendment made in another browser and not yet pulled here isn't written
+over, and the stamp goes past it (`max(now, latest + 1)`), so a clock behind another computer's can't
+make the new save read as the older one. The result is copied to the folder as it lands.
+
+`restoreMind(mind)` puts the folder's coach in place of this one exactly as it was stored there,
+stamp and forks included, so the two read as the same save. It goes through the same queue, so a run's
+amendment landing at that moment goes before it or after it, never through it, and it writes only over
+an older copy and says whether it did: an amendment that got in first stays, and its own push takes it
+to the folder.
+
+**The settings stamp.** `saveAllSettings` also writes `dateBroSettingsUpdatedAt` in the same `set`,
+and that is what orders this browser's model profiles and house rules against the sync folder's copy
+(`SharedSettings`, see [sync/](#sync)). Only a Save stamps: the "Default" that `ensureActiveProfile`
+seeds is nobody's choice and must not outrank one. `getSharedSettings()` derives the stamp for
+settings saved before it existed instead of migrating them: `dateBroSettings` is only ever written by
+a Save, so present-without-a-stamp reads as `1` (saved, time unknown) and absent as `0` (the seed).
+Anything saved outranks the seed, and anything saved since outranks both. A new stamp is
+`max(now, stored + 1)`: past what it replaces, whatever this machine's clock says.
+
+`saveAllSettings({ …, base })` **merges rather than overwrites**: given what the draft was loaded
+from, it lays the draft over whatever is stored now (`mergeSettings`), so a sync that landed while the
+modal was open, or another tab's Save, survives wherever the draft left it alone. The result is copied
+to the folder as it lands. `replaceSharedSettings(shared)` is the sync's way in: the folder's
+profiles, house rules **and stamp**, written only over older settings (it says whether it wrote), and
+keeping what is this browser's own: the active profile and the photo reader. Either one naming a
+profile the copy doesn't have falls back the way it does after a delete. The two share a queue, since
+each reads the settings before it writes them.
 
 ## `db.ts`
 
@@ -686,6 +716,23 @@ including `turnsUpdatedAt`, which defaults to `0` rather than `updatedAt` becaus
 can't produce a false staleness chip. It also runs the migrations; see
 [architecture.md](architecture.md#storage-layout) for what each one moves and why every default in
 `normalize` reads from the migrated value rather than the original record.
+
+**Deletions are remembered.** `deleteDate` records `{ [id]: deletedAt }` under `dateBroDeleted` in
+`chrome.storage.local` *before* it deletes the record, so a copy from before the delete (another
+browser's, by way of the sync folder) can't bring the person back when it is merged in. That order is
+the recoverable one: half-landed, the person is still here under a deletion newer than they are, which
+the next merge finishes; the other way round, the next sync quietly brings them back. `deletedAt`
+is never earlier than the copy it deletes, so one saved on a computer whose clock runs ahead can't
+outrank the delete. Not a second
+IndexedDB store, which would mean a version upgrade, and an upgrade waits on every open tab still
+running the old code. The map is a read-modify-write of one key, so writes are queued like `saveMind`'s.
+
+`saveDate` and `deleteDate` copy what they wrote to a linked folder as it lands (`folderHooks.saved`,
+see [sync/](#sync)). `applyPeopleChanges(changes)` is the sync's way in: deletions first for the same
+reason, then every put and delete in **one transaction**, numbered on the way in as `saveDate`
+numbers. Each lands **only over an older copy**, checked inside that transaction, because the person
+may have been saved here since the sync read them; a deletion likewise removes only a copy saved at or
+before it.
 
 ## `transcript.ts`
 
@@ -789,6 +836,67 @@ themselves are deliberately uncovered: the same serialisation constraint that fo
 also denies them a seam, and their brittle surface is site selectors (`.MessageList[data-list-key^=]`,
 `WAWebCollections`) that only a real page can falsify — a mock of Telegram's DOM would test the mock.
 Treat a site rename as a field failure, which is why a fetch lands in a textarea for review.
+
+## `sync/`
+
+A folder the user picks, kept in step with this browser: what lets the same people, profiles and coach
+follow them to another browser, or to another computer through Dropbox or iCloud Drive. This
+browser's storage stays the copy the app reads; the folder is where browsers meet, laid out as
+[architecture.md](architecture.md#storage-layout) shows. The UI is `FolderSync` in
+[components.md](components.md#feature-components).
+
+**Every write, on either side, lands only over an older copy.** Another browser may have written since
+this one last looked, and anything queued here before that write is older than it. That one rule is
+what lets Chrome and Edge run at once against one folder.
+
+`merge.ts` is pure.
+
+| Export | Rule |
+|---|---|
+| `mergePeople(ours, theirs)` | One set, **nobody dropped**: per person the copy saved last (by `updatedAt`), unless either side deleted them at or after that save. Same-moment delete wins, since a delete is stamped after the copy it deleted. Whole records, not turns or fields, which is why `update` reads the folder's copy before it writes ([components.md](components.md#hooksusedatests)) |
+| `supersedes(next, existing)` | The same rule for one file, which holds a person or their deletion |
+| `peopleChanges(from, to)` | What `from` writes to hold a merge it took part in: `put`, `remove` (each with the deletion behind it, so a store can refuse it if its own copy turns out newer), `bury`, `unbury`. Compared by stamp, not content, because a merge hands back one side's object or the other's |
+| `mergeSettings(base, draft, latest)` | A Settings draft over what was stored while it was open. A profile the draft added or changed is the draft's, one it left alone is the stored one (so an edit or a delete made elsewhere stands), one it deleted stays deleted, one added elsewhere is kept; the house rules are the draft's if it changed them. `mergeProfiles` is the profiles half, which the open modal also uses to rebase its draft |
+| `joinSettings` / `joinMinds` | Linking only, when both sides were saved by someone: combined rather than one replacing the other, so nobody's API key goes missing for having been typed into the other browser. Every profile either has, the newer side's first, and one both have under different ids but with the same name and config (each install's seeded Default) once. The coach by `mergeMind` against the shipped seed, which both started from |
+
+`sync.ts` is the engine, written against two small interfaces so it is tested without a browser:
+`Dir` (read, write, list) and `Local` (this browser's stores, whose writes refuse to land over a newer
+copy and say so). Every file is **checked, not trusted**, down to the fields something reads without a
+guard: a person without `turns` in IndexedDB throws inside `normalize` on every read and takes the app
+down. A file that fails is treated as absent (half-written by a sync client, or not Date Bro's), and
+so is one not named for the id inside it, which is how a sync client keeps a clash
+(`<id> (conflicted copy).json`). `syncFolder(dir, local, { join })` levels the two: people by
+`mergePeople`, then the settings and the coach by `level`, where the copy saved last wins and **the
+folder wins a tie**. Only never-saved seeds tie, and every browser taking the folder's is what stops
+two of them trading seeds on every sync. `join` is the first sync after a pick and the only one that
+combines. A folder whose `format` is newer than this build's is refused whole (`NewerFolderError`), by
+a sync and by every write copied to it, since another browser's newer build can upgrade it between two
+syncs.
+
+`hooks.ts` is how `db.ts` and `storage.ts` reach the folder without importing the code that writes
+it, which imports them: `folderHooks.saved` copies each write to the folder as it lands, and
+`folderHooks.mind` hands `saveMind` the folder's coach to merge onto. Both are empty while no folder
+is usable, so every call is then a no-op.
+
+`link.ts` is the browser half: `showDirectoryPicker` (Chromium only, and in Brave only behind
+`brave://flags/#file-system-access-api`), the handle kept in its own database `date-bro-folder`, and
+the status the UI shows (`useFolderStatus`). A folder picked is used as it is when it's already Date
+Bro's (named `date-bro`, or holding a settings.json with a `format`), and otherwise gets a `date-bro`
+folder made inside it, so Dropbox picked on one computer and Dropbox/date-bro on another land in the
+same place. It syncs when the app opens and **whenever the window regains focus**: `focus`, not only
+`visibilitychange`, because two browsers side by side are both visible and only focus moves between
+them. Every folder operation goes through one queue, since each write reads the file before it
+replaces it, and a queued sync is bound to the folder it was queued for: the focus that comes back as
+the picker closes must not sync the new folder ahead of its join. Access can lapse (a browser restart,
+unless the user chose "Allow on every visit") and only a click may ask again, so the link pauses at
+`needs-access` until `allowFolder` runs from one; what changed meanwhile is merged by the sync that
+follows. A record from the folder that `normalize` would throw on is dropped at the door. What a sync
+wrote here is announced through `onFolderPull`, to `useDates.adoptPulled` and to an open Settings
+draft.
+
+What still loses: two browsers editing **the same person** in the same instant, before either sees the
+other's write. Records merge whole, so the later save wins. Different people, or the same person a
+moment apart, come through whole.
 
 ## `export-markdown.ts`
 

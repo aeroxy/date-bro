@@ -82,6 +82,8 @@ settings and your API key go to `chrome.storage.local`. Nothing is uploaded anyw
 model endpoint you choose, when you press one of the three buttons — and, when you add a photo, the
 picture itself (and nothing else) to the photo reader you picked. The AI Studio backend sends to Google's free tier, which may use what it receives to improve Google's products, human review included.
 
+**Using more than one browser.** Settings → Sync folder → **Choose folder…** links a folder on your disk. Date Bro keeps everyone, your model profiles and the coach in it as plain JSON, in step with this browser: changes are written there as you make them, and the folder is read again whenever the app opens or comes back into focus. Link the same folder in another browser, or the same Dropbox, iCloud Drive or OneDrive folder on another computer, and everything comes across, merged with what that browser already had: nobody is dropped, and anyone on both sides keeps whichever copy was saved last. Which profile is active and which one reads photos stay per browser. The folder holds your API keys in plain text, so pick one you'd trust with them. Chrome and Edge can link a folder; Brave can once `brave://flags/#file-system-access-api` is turned on.
+
 ## Development
 
 ```bash
