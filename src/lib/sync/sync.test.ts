@@ -365,6 +365,34 @@ describe('keeping in step', () => {
   })
 })
 
+describe('the AI Studio account', () => {
+  // A slot in one browser's list of signed-in Google accounts, so it stays there.
+  const signedIn = (id: string, account: number): LLMProfile => ({
+    ...profile(id),
+    config: { ...profile(id).config, aistudioAuthUser: account },
+  })
+
+  test('never reaches the folder, from a sync or a Save', async () => {
+    const f = folder()
+    const a = browser([], { updatedAt: 3, profiles: [signedIn('studio', 2)], customPrompt: '' })
+    await syncFolder(f.dir, a.local, { join: true })
+    expect(f.json('settings.json').profiles).toEqual([profile('studio')])
+
+    await pushSaved(f.dir, { kind: 'settings', value: { updatedAt: 9, profiles: [signedIn('studio', 1)], customPrompt: '' } })
+    expect(f.json('settings.json')).toMatchObject({ updatedAt: 9, profiles: [profile('studio')] })
+  })
+
+  test('two browsers on different accounts are level, and one an earlier build wrote is ignored', async () => {
+    const written = JSON.stringify({ format: FOLDER_FORMAT, updatedAt: 5, profiles: [signedIn('studio', 3)], customPrompt: '' })
+    const f = folder({ 'settings.json': written })
+    const b = browser([], { updatedAt: 5, profiles: [signedIn('studio', 1)], customPrompt: '' })
+
+    expect((await syncFolder(f.dir, b.local)).settings).toBe(false)
+    expect(f.store.get('settings.json')).toBe(written)
+    expect(b.state.settings.profiles).toEqual([signedIn('studio', 1)])
+  })
+})
+
 describe('what it reads', () => {
   test("ignores files that aren't a person named for their id", async () => {
     const f = folder({

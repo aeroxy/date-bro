@@ -85,7 +85,10 @@ export interface LLMConfig {
    * 'off' runs without web research.
    */
   aistudioResearch?: 'search' | 'tools' | 'off'
-  /** 'aistudio' only: signed-in Google account index (`X-Goog-AuthUser`). 0 is the first. */
+  /**
+   * 'aistudio' only: signed-in Google account index (`X-Goog-AuthUser`). 0 is the first.
+   * This browser's own, so a linked folder never carries it: see `shareable`.
+   */
   aistudioAuthUser?: number
 }
 
