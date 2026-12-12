@@ -61,6 +61,13 @@ let openingTab: Promise<number> | null = null
 let inFlight = 0
 let closeTimer: ReturnType<typeof setTimeout> | undefined
 
+// The idle close is a timer in this page and dies with it: a page closed or
+// reloaded inside those three minutes left the tab open for the rest of the
+// session, and the next page, knowing nothing of it, opened another.
+globalThis.addEventListener?.('pagehide', () => {
+  if (ownTab !== null) chrome.tabs.remove(ownTab).catch(() => {})
+})
+
 const modelsCache = new Map<number, AIStudioModelInfo[]>()
 const modelsInFlight = new Map<number, Promise<AIStudioModelInfo[]>>()
 

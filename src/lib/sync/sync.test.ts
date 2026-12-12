@@ -170,6 +170,26 @@ describe('linking a folder', () => {
     expect(text).toContain('Learned in Edge.')
   })
 
+  test('a join the folder refused, for a copy another browser saved meanwhile, joins that copy too', async () => {
+    const f = folder()
+    await pushSaved(f.dir, { kind: 'settings', value: { updatedAt: 5, profiles: [profile('a')], customPrompt: '' } })
+    const b = browser([], { updatedAt: 6, profiles: [profile('b')], customPrompt: '' })
+    // The other browser saves again just after this one has read the folder.
+    const read = f.dir.read
+    let reads = 0
+    f.dir.read = async (path) => {
+      if (path === 'settings.json' && ++reads === 2) {
+        const newer = { format: FOLDER_FORMAT, updatedAt: Date.now() + 60_000, profiles: [profile('a'), profile('a2')], customPrompt: '' }
+        f.store.set(path, JSON.stringify(newer))
+      }
+      return read(path)
+    }
+    await syncFolder(f.dir, b.local, { join: true })
+    const ids = (profiles: LLMProfile[]) => profiles.map((p) => p.id).sort()
+    expect(ids(f.json('settings.json').profiles as LLMProfile[])).toEqual(['a', 'a2', 'b'])
+    expect(ids(b.state.settings.profiles)).toEqual(['a', 'a2', 'b'])
+  })
+
   test("doesn't join outside a link: the copy saved last wins", async () => {
     const f = folder()
     const a = browser([], { updatedAt: 5, profiles: [profile('openai')], customPrompt: '' })
