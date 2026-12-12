@@ -2,7 +2,7 @@
 
 ## `llm-client.ts`
 
-Three backends behind one `chatCompletion`.
+Four backends behind one `chatCompletion`.
 
 | Export | Purpose |
 |---|---|
@@ -48,7 +48,7 @@ was, so nothing that never carried a picture changes shape. `toAnthropicMessages
 `{ role, content }` and nothing else, so an image would be dropped without a word and the model would
 answer a question about a picture it was never shown — a confident description of nothing. The same
 reasoning as the tools guard on `chatCompletionWithTools`, and it lives in `qwenCompletion` so no
-route to the bridge can skip it. `dataUrl(image)`, beside `ImagePart`, is the one place the `data:` URL is
+route to the bridge can skip it. AI Studio carries images natively as inline base64 parts (`part[2] = [mediaType, data]`) in `buildContents`. `dataUrl(image)`, beside `ImagePart`, is the one place the `data:` URL is
 spelled: the OpenAI wire and the `<img>` thumbnails both use it, so the picture the user checks a
 description against is the one the model was sent.
 
@@ -73,10 +73,7 @@ literal `\ud83d`, which a strict parser (serde_json — the Anthropic API, and a
 it) rejects outright, so one invisible character 400s the whole request. Those halves come from text
 clipped by UTF-16 unit instead of code point; `clip` in `import/render.ts` is where that stopped being
 produced, and this is what heals logs imported before it. It runs on the value, never on the serialized
-JSON, where the escape we want gone is indistinguishable from the six characters a user typed. All three
-backends go through it: `postJSON` and `postSSE` serialize once outside their retry loop, and
-`qwenCompletion` scrubs separately because its payload crosses to the background worker by structured
-clone — which carries a lone surrogate through intact — and is serialized there.
+JSON, where the escape we want gone is indistinguishable from the six characters a user typed. All four backends go through it: `postJSON` and `postSSE` serialize once outside their retry loop, `aistudioCompletion` scrubs turns before handing them to `aistudio/bridge.ts`, and `qwenCompletion` scrubs separately because its payload crosses to the background worker by structured clone — which carries a lone surrogate through intact — and is serialized there.
 
 **OpenAI path.** POSTs `{base_url}/chat/completions` with `Authorization: Bearer`. `response_format`
 is `json_schema` when the user enabled structured output and a schema was passed, `json_object`
@@ -176,12 +173,11 @@ accumulates and resolves once. What *is* streamed is the reasoning: `options.onT
 `chrome.runtime.onMessage` listener for `QWEN_CHAT_THINKING` broadcasts carrying the same
 `requestId`, since `sendResponse` only fires at the end.
 
-**`onThinking` is shared with the Anthropic backend** — one `ThinkingSummary` (`types/coach.ts`), same
-replace-state contract, so `App.tsx`'s `Thinking` panel doesn't care which backend is running. Qwen
-fills `titles` and `thoughts`; Anthropic summarises without headings, so it sends one thought and no
-titles, and the panel's step list falls through to tool activity. On the OpenAI backend it never fires.
+**`onThinking` is shared with the Anthropic and AI Studio backends** — one `ThinkingSummary` (`types/coach.ts`), same replace-state contract, so `App.tsx`'s `Thinking` panel doesn't care which backend is running. Qwen and AI Studio fill `titles` and `thoughts`; Anthropic summarises without headings, so it sends one thought and no titles, and the panel's step list falls through to tool activity. On the OpenAI backend it never fires.
 
-There is no request queue: the three actions are user-triggered, one at a time.
+There is no request queue: calls run concurrently when triggered for different people.
+
+**AI Studio path.** `aistudioCompletion` and `chatCompletionWithTools` forward turns (including inline images, assistant `tool_calls` with `thoughtSignature`, and merged `tool` results) to `aistudio/bridge.ts` (see [`aistudio/`](#aistudio) below) from the app page, passing `jsonSchema` when the profile has `structured_output` on and the call isn't `prose`. When `aistudioResearch` is `'tools'`, AI Studio participates directly in `lib/agent.ts` with `web_search` and `read_page` alongside structured output (no `provide_verdict` needed); in `'search'` / `'off'` modes, `chatCompletionWithTools` still refuses a non-empty tool list loudly.
 
 ## `anthropic-messages.ts`
 
@@ -548,6 +544,22 @@ model that goes quiet before the first delta isn't cut off.
 so the fingerprint correlates with Qwen's native cookies as one session. Two different device IDs
 from one IP is itself a bot signal. Settings exposes a Refresh button that opens/focuses a tab,
 waits for it to settle, invalidates the cache, and re-reads.
+
+## `aistudio/`
+
+Calls AI Studio's private `MakerSuiteService` RPCs directly via `fetch` from the app page, borrowing the user's logged-in `aistudio.google.com` session. `ListModels` and `accounts.google.com/ListAccounts` are unsigned and run straight from the app page (no tab needed) to populate Settings with the browser's actual signed-in Google accounts and free-tier chat LLMs. `GenerateContent` requires a BotGuard token (`request[4]`) signed over the SHA-256 digest of `contents`, so a quiet background `aistudio.google.com` tab hosts `window.botguard.a` and mints tokens via `Waa/Create`; everything else — building the JSPB request, signing `SAPISIDHASH`, and reading the response stream — runs directly in the app page. `background.ts` registers DNR session rules `2` and `3` to rewrite `Origin` and `Referer` on `alkalimakersuite-pa.clients6.google.com` and `accounts.google.com/ListAccounts` to `https://aistudio.google.com`.
+
+| Module | Role |
+|---|---|
+| `wire.ts` | Pure. `parseListModels` (filters `ListModels` to free chat LLMs using AI Studio's capability/tier flags `m[64]`/`m[77]`/`m[82]`/`m[74]`), `parseListAccounts` (filters `ListAccounts` to actively signed-in sessions), thinking-level wire mapping (`RUb`: Minimal → `4`, Extra High → `6`), `toJspbSchema` (JSON Schema → JSPB `Schema`), `toJspbStruct`/`fromJspbStruct`, `toJspbTools`, `buildContents` (including `part[10]` functionCall + `part[14]` thoughtSignature and merged `part[11]` functionResponse turns), `contentDigestInput`, `buildSapisidAuth`, capability-driven `buildGenerateContentRequest`, streaming JSPB reader (`createStreamReader`, `parseJspb`, `parseErrorStatus`), `readMessage`, `summarizeThoughts`, and error wording |
+| `page.ts` | `aistudioPage(call)`, injected into the background tab (MAIN world) with `op: 'probe' | 'mint'`. Bootstraps a WAA VM per `authUser` via `Waa/Create` (passing the loaded `/js/bg/<key>.js` script key so the bytecode matches `window.botguard.a`), dispatches synthetic mouse events so BotGuard records interaction telemetry, caches the `snapshot` handle (6h TTL), and mints `"!..."` tokens over `{ content: digest }` |
+| `bridge.ts` | `listAIStudioAccounts`, `listAIStudioModels` (cached per `authUser`), `aistudioChat`, and `aistudioChatWithTools`, all from the app page: lazy background tab with 3-minute idle close, `chrome.cookies` `SAPISIDHASH` auth, streaming `fetch` via `response.body.getReader()`, silence watchdog, `AbortSignal`, and a single fresh-VM retry on `403` / permission denied |
+
+**Request shape.** `buildGenerateContentRequest` constructs AI Studio's positional JSPB array: `[0]` `models/<id>`, `[1]` multi-turn `contents` (`[[parts, 'user' | 'model'], ...]`, inline images in `part[2] = [mediaType, base64]`, text in `part[1]`, function calls in `part[10]` with `part[14]` thoughtSignature, merged function responses in `part[11]`), `[2]` safety settings (categories 7–10, threshold 5 = off), `[3]` generationConfig (maxOutputTokens capped at 32768, temp/topP/topK from `ListModels`, optional `application/json` + JSPB `Schema` at `[7]`/`[8]`, capability-gated `1` at `[13]`/`[45]` — sending `[45]` on models without capability `91` returns `400`, thinking `[1]` or `[1, null, null, level]` at `[16]`), `[4]` BotGuard token, `[5]` native `systemInstruction` (`[[[null, text]], 'user']`), `[6]` tools (function declarations `[[null, [[name, desc, schema], ...]]]` when `tools` is non-empty, or Google Search `[[null, null, null, [null, [[]]]]]` when `search` is on), and `[13]` timezone (`[[null, null, tz]]`) when Search is on. Calling `GenerateContent` directly never touches Drive or AI Studio's UI/localStorage preferences.
+
+**Streaming & errors.** `GenerateContent` streams one compact JSON array (`[[msg, msg, ...]]`, or `[,[code, "message"]]` on failure). `createStreamReader` emits each message as its array closes; thought parts (`part[12] = 1`, formatted `**Title**\n\nbody`) stream live to `onThinking`, function-call parts (`part[10]`, with `part[14]` thoughtSignature) collect into `tool_calls`, and non-thought text parts accumulate into the answer. `finishProblem` maps `MAX_TOKENS`/`SAFETY`/`RECITATION`, and `statusProblem` maps gRPC status codes (quota 8, unauthenticated 16, permission 7).
+
+**Settings.** `aistudioModel` (dynamic list of free chat models from `ListModels`, default `gemini-4-hydrogen`), `aistudioThinkingLevel` (scoped to the selected model's supported levels from `m[71][6]`), `aistudioResearch` (`'search'` = server-side Google Search grounding, `'tools'` = client-side `web_search` + `read_page` via `lib/agent.ts` with structured output and no `provide_verdict`, `'off'` = none), `aistudioAuthUser` (populated from actively signed-in accounts via `ListAccounts`), plus shared `structured_output` and `timeout` (silence watchdog). Supports photos natively via inline base64 parts.
 
 ## `ago.ts`
 

@@ -8,18 +8,18 @@ const APP_PATH = 'app.html'
 const qwenInFlight = new Map<string, AbortController>()
 
 /**
- * Qwen's API only accepts requests that look like they came from its own web
- * app, so rewrite Origin/Referer on our calls to it. Session rules, so nothing
- * persists past the browser session.
+ * Qwen and AI Studio both check Origin/Referer against their own web app, so
+ * rewrite both headers on our extension's requests to them. Session rules, so
+ * nothing persists past the browser session.
  */
-function registerQwenRules() {
+function registerHeaderRules() {
   if (!chrome.declarativeNetRequest) {
-    console.error('[Date Bro] declarativeNetRequest unavailable — the Qwen backend will fail')
+    console.error('[Date Bro] declarativeNetRequest unavailable — Qwen and AI Studio backends will fail')
     return
   }
   chrome.declarativeNetRequest
     .updateSessionRules({
-      removeRuleIds: [1],
+      removeRuleIds: [1, 2, 3],
       addRules: [
         {
           id: 1,
@@ -45,9 +45,57 @@ function registerQwenRules() {
             initiatorDomains: [chrome.runtime.id],
           },
         },
+        {
+          id: 2,
+          priority: 1,
+          action: {
+            type: 'modifyHeaders' as chrome.declarativeNetRequest.RuleActionType,
+            requestHeaders: [
+              {
+                header: 'origin',
+                operation: 'set' as chrome.declarativeNetRequest.HeaderOperation,
+                value: 'https://aistudio.google.com',
+              },
+              {
+                header: 'referer',
+                operation: 'set' as chrome.declarativeNetRequest.HeaderOperation,
+                value: 'https://aistudio.google.com/',
+              },
+            ],
+          },
+          condition: {
+            urlFilter: 'https://alkalimakersuite-pa.clients6.google.com/*',
+            resourceTypes: ['xmlhttprequest' as chrome.declarativeNetRequest.ResourceType],
+            initiatorDomains: [chrome.runtime.id],
+          },
+        },
+        {
+          id: 3,
+          priority: 1,
+          action: {
+            type: 'modifyHeaders' as chrome.declarativeNetRequest.RuleActionType,
+            requestHeaders: [
+              {
+                header: 'origin',
+                operation: 'set' as chrome.declarativeNetRequest.HeaderOperation,
+                value: 'https://aistudio.google.com',
+              },
+              {
+                header: 'referer',
+                operation: 'set' as chrome.declarativeNetRequest.HeaderOperation,
+                value: 'https://aistudio.google.com/',
+              },
+            ],
+          },
+          condition: {
+            urlFilter: 'https://accounts.google.com/ListAccounts*',
+            resourceTypes: ['xmlhttprequest' as chrome.declarativeNetRequest.ResourceType],
+            initiatorDomains: [chrome.runtime.id],
+          },
+        },
       ],
     })
-    .catch((e) => console.error('[Date Bro] Failed to register Qwen header rules:', e))
+    .catch((e) => console.error('[Date Bro] Failed to register header rules:', e))
 }
 
 /** One app tab, reused. Date Bro is a full-page app, not a popup. */
@@ -64,7 +112,7 @@ async function openApp() {
 }
 
 export default defineBackground(() => {
-  registerQwenRules()
+  registerHeaderRules()
 
   chrome.action.onClicked.addListener(() => {
     openApp().catch((e) => console.error('[Date Bro] Failed to open the app tab:', e))

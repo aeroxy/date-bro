@@ -33,6 +33,8 @@ export interface ToolCall {
   id: string
   type: 'function'
   function: ToolCallFunction
+  /** Opaque Gemini/AI Studio thought signature (`part[14]`), replayed on the continuation turn. */
+  thoughtSignature?: string
 }
 
 export interface ChatCompletionWithToolsResult {

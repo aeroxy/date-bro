@@ -14,7 +14,7 @@ date-bro/
 │   ├── components/              # UI, with ui/ holding the design-system primitives
 │   ├── coach/                   # knowledge.ts, prompts.ts, schemas.ts, run.ts, photo.ts
 │   ├── hooks/useDates.ts
-│   ├── lib/                     # llm-client, agent, storage, db, transcript, image, cn, qwen/, tools/, import/
+│   ├── lib/                     # llm-client, agent, storage, db, transcript, image, cn, qwen/, aistudio/, tools/, import/
 │   ├── types/                   # date, coach, settings, globals
 │   └── assets/index.css         # Design tokens (@theme) + editorial layer
 ├── public/assets/icon.svg       # Toolbar icon master → icon-{16,32,48,128}.png
@@ -46,6 +46,9 @@ app.html (extension page — full chrome.* access, no lifetime limit)
           └─ lib/llm-client.completeJSON
                 ├─ backend 'openai'    ─► fetch → {base_url}/chat/completions
                 ├─ backend 'anthropic' ─► fetch SSE → {base_url}/messages
+                ├─ backend 'aistudio'  ─► lib/aistudio/bridge (app page)
+                │                           ├─ background aistudio.google.com tab (MAIN world: Waa/Create + botguard.a mint)
+                │                           └─ streaming fetch → alkalimakersuite-pa/GenerateContent (SAPISIDHASH + DNR Origin/Referer)
                 └─ backend 'qwen-chat' ─► chrome.runtime.sendMessage
                                             │
                                             ▼
@@ -66,6 +69,7 @@ paste / upload ─► lib/image.prepareImage   (≤2576px, always JPEG; a scroll
                           └─ llm-client.chatCompletion(…, { prose: true })
                                 ├─ 'openai'    ─► image_url parts, data: URLs
                                 ├─ 'anthropic' ─► base64 image blocks
+                                ├─ 'aistudio'  ─► inline image parts (`part[2] = [mediaType, base64]`)
                                 └─ 'qwen-chat' ─► throws: the bridge carries text only
                     └─► the description lands in the composer's box, for the user to check
 ```
@@ -81,7 +85,7 @@ It holds no lock — two people can be reading at once — and the rail shows wh
 that the Qwen call is a long SSE stream and the service worker is the context with a 30-second idle
 timeout to worry about, so the keep-alive machinery lives where the lifetime problem is. The keyed
 paths are a plain `fetch` from the app page and need none of it — including Anthropic's, which
-streams SSE but does so from a page with no lifetime limit, so there's nothing to keep alive.
+streams SSE but does so from a page with no lifetime limit, so there's nothing to keep alive. AI Studio's bridge stays in the app page for the same reason: the app page streams `GenerateContent` directly via `fetch` (relying on `background.ts` only for the `declarativeNetRequest` `Origin`/`Referer` rule) and uses a quiet background tab only to mint BotGuard tokens.
 
 **How the keep-alive actually works.** `sendQwenChatStream` runs *inside* the worker, so it can't
 ping itself: `chrome.runtime.sendMessage` from the worker never reaches the worker's own listener.

@@ -1,16 +1,19 @@
+import type { AIStudioThinkingLevel } from '@/lib/aistudio/wire'
 import type { QwenModel } from '@/lib/qwen/qwen-service'
 
 /**
- * Three backends, all zero-install:
+ * Four backends, all zero-install:
  *   'openai'    — bring your own key, any OpenAI-compatible endpoint
  *   'anthropic' — bring your own key, any Anthropic `/v1/messages` endpoint
  *                 (the API itself, a gateway, or a local proxy)
  *   'qwen-chat' — borrows the user's live chat.qwen.ai browser session, no key
+ *   'aistudio'  — borrows the user's live aistudio.google.com session via direct
+ *                 GenerateContent fetch (BotGuard minted in a background tab), no key
  *
  * (Chrome's built-in Gemini Nano is deliberately absent — it's far too small
  * to hold a transcript plus a knowledge base and return structured judgement.)
  */
-export type LLMBackend = 'openai' | 'anthropic' | 'qwen-chat'
+export type LLMBackend = 'openai' | 'anthropic' | 'qwen-chat' | 'aistudio'
 
 export interface LLMConfig {
   backend: LLMBackend
@@ -72,6 +75,18 @@ export interface LLMConfig {
   /** Request timeout, seconds. Default 120: these are long, thinky calls. */
   timeout?: number
   qwenModel?: QwenModel
+  /** 'aistudio' only: bare model id from `ListModels` (sent on the wire as `models/<id>`). */
+  aistudioModel?: string
+  /** 'aistudio' only: thinking level label. Unset (or unsupported on the model) keeps the model's default. */
+  aistudioThinkingLevel?: AIStudioThinkingLevel
+  /**
+   * 'aistudio' only: 'search' (default) enables server-side Google Search grounding;
+   * 'tools' uses Date Bro's own web_search + read_page via native function calling;
+   * 'off' runs without web research.
+   */
+  aistudioResearch?: 'search' | 'tools' | 'off'
+  /** 'aistudio' only: signed-in Google account index (`X-Goog-AuthUser`). 0 is the first. */
+  aistudioAuthUser?: number
 }
 
 export interface LLMProfile {

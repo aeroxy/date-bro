@@ -46,10 +46,11 @@ what you read is what the model is told.
 
 ## Models
 
-Three backends, all zero-install:
+Four backends, all zero-install:
 
 - **Qwen** (default) — runs on your logged-in [chat.qwen.ai](https://chat.qwen.ai) browser session.
   No API key, no cost. Log in there first and keep a tab open the first time.
+- **Google AI Studio** — runs on your logged-in [aistudio.google.com](https://aistudio.google.com) session: calls `MakerSuiteService/GenerateContent` directly via `fetch` (minting its BotGuard token in a quiet background tab), so there is no API key, no cost, and nothing saved to your Drive. Supports Google Search grounding or Date Bro's own browser research tools (`web_search` + `read_page`), structured outputs, and photos. Automating AI Studio is against Google's terms, so expect it to stop working some day, and consider a secondary Google account (Settings lists your signed-in accounts).
 - **Bring your own key, OpenAI-compatible** — any `/chat/completions` endpoint. Presets for OpenAI,
   OpenRouter, DeepSeek, Groq, Ollama, and LM Studio; anything else works with a base URL and a model
   name.
@@ -72,14 +73,14 @@ describes a photo** under the box, or **A description of a photo** when you edit
 filed the same way, and it's the way in when your main profile is Qwen. Which profile
 reads photos is a separate choice in Settings ("Photo reader"), because the model that writes the
 coach's answers isn't always one that can see: **Qwen can't read images**, so if it's your main
-profile, add a second profile with a vision-capable model and pick that.
+profile, add a second profile with a vision-capable model (OpenAI, Anthropic, or Google AI Studio) and pick that.
 
 ## Privacy
 
 Everything lives in this browser. Dates, conversations, and rebuilt contexts go to IndexedDB;
 settings and your API key go to `chrome.storage.local`. Nothing is uploaded anywhere except the
 model endpoint you choose, when you press one of the three buttons — and, when you add a photo, the
-picture itself (and nothing else) to the photo reader you picked.
+picture itself (and nothing else) to the photo reader you picked. The AI Studio backend sends to Google's free tier, which may use what it receives to improve Google's products, human review included.
 
 ## Development
 
