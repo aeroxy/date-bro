@@ -734,7 +734,8 @@ see [sync/](#sync)). `applyPeopleChanges(changes)` is the sync's way in: deletio
 reason, then every put and delete in **one transaction**, numbered on the way in as `saveDate`
 numbers. Each lands **only over an older copy**, checked inside that transaction, because the person
 may have been saved here since the sync read them; a deletion likewise removes only a copy saved at or
-before it.
+before it. Nor does a put land under a deletion at or after its stamp, read just before the transaction
+opens: a person deleted while the sync ran has no record left to compare, and would come back.
 
 ## `transcript.ts`
 
@@ -874,7 +875,9 @@ two of them trading seeds on every sync. Two copies alike but for the stamp leav
 folder (a save here whose write didn't land), since it is what the next save anywhere builds past.
 `join` is the first sync after a pick and the only one that combines. On a join, a copy either side
 refuses is one saved there while the join ran (a Settings Save just after the pick, a save in another
-browser), and the join goes again with both copies as they then stand. A folder whose `format` is newer than this build's is refused whole (`NewerFolderError`), by
+browser), and the join goes again with both copies as they then stand. Here a join lands only over
+the very copy it was built from, not merely an older one: it is stamped when it is made, after a Save
+that landed while the people synced, and taken over that Save it would put it nowhere. A folder whose `format` is newer than this build's is refused whole (`NewerFolderError`), by
 a sync and by every write copied to it, since another browser's newer build can upgrade it between two
 syncs.
 
@@ -909,7 +912,10 @@ listen.
 
 What still loses: two browsers editing **the same person** in the same instant, before either sees the
 other's write. Records merge whole, so the later save wins. Different people, or the same person a
-moment apart, come through whole.
+moment apart, come through whole. The settings and the coach lose the same way, and so does a save
+here made in the instant a sync is taking another browser's newer copy of the same thing: the save
+was built on the folder as it stood a moment before. Closing that would mean holding the folder queue
+across every save, while the sync holds it and waits on the storage queues a save holds.
 
 ## `export-markdown.ts`
 
