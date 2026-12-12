@@ -557,7 +557,7 @@ Calls AI Studio's private `MakerSuiteService` RPCs directly via `fetch` from the
 
 **Request shape.** `buildGenerateContentRequest` constructs AI Studio's positional JSPB array: `[0]` `models/<id>`, `[1]` multi-turn `contents` (`[[parts, 'user' | 'model'], ...]`, inline images in `part[2] = [mediaType, base64]`, text in `part[1]`, function calls in `part[10]` with `part[14]` thoughtSignature, merged function responses in `part[11]`), `[2]` safety settings (categories 7–10, threshold 5 = off), `[3]` generationConfig (maxOutputTokens capped at 32768, temp/topP/topK from `ListModels`, optional `application/json` + JSPB `Schema` at `[7]`/`[8]`, capability-gated `1` at `[13]`/`[45]` — sending `[45]` on models without capability `91` returns `400`, thinking `[1]` or `[1, null, null, level]` at `[16]`), `[4]` BotGuard token, `[5]` native `systemInstruction` (`[[[null, text]], 'user']`), `[6]` tools (function declarations `[[null, [[name, desc, schema], ...]]]` when `tools` is non-empty, or Google Search `[[null, null, null, [null, [[]]]]]` when `search` is on), and `[13]` timezone (`[[null, null, tz]]`) when Search is on. Calling `GenerateContent` directly never touches Drive or AI Studio's UI/localStorage preferences.
 
-**Streaming & errors.** `GenerateContent` streams one compact JSON array (`[[msg, msg, ...]]`, or `[,[code, "message"]]` on failure). `createStreamReader` emits each message as its array closes; thought parts (`part[12] = 1`, formatted `**Title**\n\nbody`) stream live to `onThinking`, function-call parts (`part[10]`, with `part[14]` thoughtSignature) collect into `tool_calls`, and non-thought text parts accumulate into the answer. `finishProblem` maps `MAX_TOKENS`/`SAFETY`/`RECITATION`, and `statusProblem` maps gRPC status codes (quota 8, unauthenticated 16, permission 7).
+**Streaming & errors.** `GenerateContent` streams one compact JSON array (`[[msg, msg, ...]]`, or `[,[code, "message"]]` on failure). `createStreamReader` emits each message as its array closes; thought parts (`part[12] = 1`, formatted `**Title**\n\nbody`) stream live to `onThinking`, function-call parts (`part[10]`, with `part[14]` thoughtSignature) collect into `tool_calls`, and non-thought text parts accumulate into the answer. `finishProblem` maps `MAX_TOKENS`/`SAFETY`/`RECITATION` (STOP, unspecified and none reported are clean), and `statusProblem` maps gRPC status codes (quota 8, unauthenticated 16, permission 7). A body that ends before its outer array closes, with no finish reason, was cut off mid-answer and throws, rather than passing the start of an answer off as all of it.
 
 **Settings.** `aistudioModel` (dynamic list of free chat models from `ListModels`, default `gemini-4-hydrogen`), `aistudioThinkingLevel` (scoped to the selected model's supported levels from `m[71][6]`), `aistudioResearch` (`'search'` = server-side Google Search grounding, `'tools'` = client-side `web_search` + `read_page` via `lib/agent.ts` with structured output and no `provide_verdict`, `'off'` = none), `aistudioAuthUser` (populated from actively signed-in accounts via `ListAccounts`), plus shared `structured_output` and `timeout` (silence watchdog). Supports photos natively via inline base64 parts.
 
@@ -697,8 +697,10 @@ Anything saved outranks the seed, and anything saved since outranks both. A new 
 
 `saveAllSettings({ …, base })` **merges rather than overwrites**: given what the draft was loaded
 from, it lays the draft over whatever is stored now (`mergeSettings`), so a sync that landed while the
-modal was open, or another tab's Save, survives wherever the draft left it alone. The result is copied
-to the folder as it lands. `replaceSharedSettings(shared)` is the sync's way in: the folder's
+modal was open, or another tab's Save, survives wherever the draft left it alone. With a sync folder
+linked it lays the draft over the folder's copy instead when that is newer, as `saveMind` does with the
+coach, so a profile saved in another browser and not pulled here yet isn't dropped; an active profile
+the merge dropped falls back to the first. The result is copied to the folder as it lands. `replaceSharedSettings(shared)` is the sync's way in: the folder's
 profiles, house rules **and stamp**, written only over older settings (it says whether it wrote), and
 keeping what is this browser's own: the active profile and the photo reader. Either one naming a
 profile the copy doesn't have falls back the way it does after a delete. The two share a queue, since
@@ -875,7 +877,8 @@ syncs.
 
 `hooks.ts` is how `db.ts` and `storage.ts` reach the folder without importing the code that writes
 it, which imports them: `folderHooks.saved` copies each write to the folder as it lands, and
-`folderHooks.mind` hands `saveMind` the folder's coach to merge onto. Both are empty while no folder
+`folderHooks.mind` and `folderHooks.settings` hand `saveMind` and `saveAllSettings` the folder's
+copies to merge onto. Both are empty while no folder
 is usable, so every call is then a no-op.
 
 `link.ts` is the browser half: `showDirectoryPicker` (Chromium only, and in Brave only behind
@@ -891,8 +894,9 @@ the picker closes must not sync the new folder ahead of its join. Access can lap
 unless the user chose "Allow on every visit") and only a click may ask again, so the link pauses at
 `needs-access` until `allowFolder` runs from one; what changed meanwhile is merged by the sync that
 follows. A record from the folder that `normalize` would throw on is dropped at the door. What a sync
-wrote here is announced through `onFolderPull`, to `useDates.adoptPulled` and to an open Settings
-draft.
+writes here is announced through `onFolderPull` as each part lands, not when the sync ends, so one that
+fails partway still reports the people it took; `useDates.adoptPulled` and an open Settings draft
+listen.
 
 What still loses: two browsers editing **the same person** in the same instant, before either sees the
 other's write. Records merge whole, so the later save wins. Different people, or the same person a

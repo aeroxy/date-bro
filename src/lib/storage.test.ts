@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 
 import { getMind, getPhotoConfig, getSharedSettings, replaceSharedSettings, restoreMind, saveAllSettings } from './storage'
+import { folderHooks } from '@/lib/sync/hooks'
 import type { LLMProfile } from '@/types/settings'
 
 const profile = (id: string, model: string): LLMProfile => ({
@@ -103,6 +104,45 @@ describe('saveAllSettings with the draft it was loaded from', () => {
     const shared = await getSharedSettings()
     expect(shared.profiles.map((p) => p.config.model)).toEqual(['edited here', 'v2', 'n'])
     expect(shared.customPrompt).toBe('synced')
+  })
+
+  test("goes onto the folder's copy when it is newer than the stored one", async () => {
+    seed()
+    const base = { profiles: [profile('text', 'text-model'), profile('vision', 'vision-model')], customPrompt: '' }
+    // Saved in another browser, on a clock ahead of this one, and not pulled here yet.
+    const ahead = Date.now() + 60_000
+    folderHooks.settings = async () => ({
+      updatedAt: ahead,
+      profiles: [...base.profiles, profile('there', 'added there')],
+      customPrompt: 'theirs',
+    })
+    try {
+      await saveAllSettings({
+        profiles: [profile('text', 'edited here'), profile('vision', 'vision-model')],
+        activeId: 'text',
+        settings: { customPrompt: '' },
+        base,
+      })
+    } finally {
+      folderHooks.settings = undefined
+    }
+
+    const shared = await getSharedSettings()
+    expect(shared.profiles.map((p) => p.config.model)).toEqual(['edited here', 'vision-model', 'added there'])
+    expect(shared.customPrompt).toBe('theirs')
+    expect(shared.updatedAt).toBe(ahead + 1)
+  })
+
+  test('an active profile the merge dropped falls back to the first', async () => {
+    seed()
+    const base = { profiles: [profile('text', 'text-model'), profile('vision', 'vision-model')], customPrompt: '' }
+    // `text`, the active one, deleted in another browser while the modal was open.
+    store.dateBroLLMProfiles = [profile('vision', 'vision-model')]
+
+    await saveAllSettings({ profiles: base.profiles, activeId: 'text', settings: { customPrompt: '' }, base })
+
+    expect(store.dateBroLLMProfiles).toEqual([profile('vision', 'vision-model')])
+    expect(store.dateBroActiveProfileId).toBe('vision')
   })
 })
 

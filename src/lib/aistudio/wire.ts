@@ -865,9 +865,9 @@ export function summarizeThoughts(text: string): ThinkingSummary {
 
 const FINISH_NAMES: Record<number, string> = { 2: 'MAX_TOKENS', 3: 'SAFETY', 4: 'RECITATION' }
 
-/** Null for a clean finish (STOP, or none reported); otherwise what to tell the user. */
+/** Null for a clean finish (STOP, unspecified, or none reported); otherwise what to tell the user. */
 export function finishProblem(finish: number | undefined): string | null {
-  if (finish === undefined || finish === 1) return null
+  if (finish === undefined || finish === 0 || finish === 1) return null
   if (finish === 2) {
     return "AI Studio cut the answer off at the model's output limit. Try again, or pick a lower thinking level in Settings."
   }

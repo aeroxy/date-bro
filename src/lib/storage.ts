@@ -208,7 +208,10 @@ function queueSettings<T>(work: () => Promise<T>): Promise<T> {
  *
  * `base` is what the draft was loaded from. Pass it and whatever was stored while
  * the modal was open (a sync from another browser, another tab's Save) survives
- * wherever the draft left it alone — see `mergeSettings`.
+ * wherever the draft left it alone — see `mergeSettings`. With a folder linked,
+ * the folder's copy is what the draft goes onto when it is newer, as `saveMind`
+ * does with the coach: a profile saved in another browser and not pulled here
+ * yet would otherwise be dropped by this Save.
  */
 export function saveAllSettings(bundle: {
   profiles: LLMProfile[]
@@ -217,13 +220,17 @@ export function saveAllSettings(bundle: {
   base?: SettingsDraft
 }): Promise<void> {
   return queueSettings(async () => {
-    const stored = await getSharedSettings()
+    const [stored, there] = await Promise.all([getSharedSettings(), folderHooks.settings?.().catch(() => null)])
+    const latest = there && there.updatedAt > stored.updatedAt ? there : stored
     const drafted = { profiles: bundle.profiles, customPrompt: bundle.settings.customPrompt }
-    const { profiles, customPrompt } = bundle.base ? mergeSettings(bundle.base, drafted, stored) : drafted
-    const updatedAt = Math.max(Date.now(), stored.updatedAt + 1)
+    const { profiles, customPrompt } = bundle.base ? mergeSettings(bundle.base, drafted, latest) : drafted
+    const updatedAt = Math.max(Date.now(), latest.updatedAt + 1)
+    // The merge can drop the active profile (deleted elsewhere, left alone here):
+    // the first one then, the repair `ensureActiveProfile` makes on a read.
+    const activeId = profiles.some((p) => p.id === bundle.activeId) ? bundle.activeId : (profiles[0]?.id ?? null)
     await chrome.storage.local.set({
       [KEYS.llmProfiles]: profiles,
-      [KEYS.activeProfileId]: bundle.activeId,
+      [KEYS.activeProfileId]: activeId,
       [KEYS.settings]: { ...bundle.settings, customPrompt },
       [KEYS.settingsUpdatedAt]: updatedAt,
     })

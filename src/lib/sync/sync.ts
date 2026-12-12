@@ -147,6 +147,12 @@ async function readSettings(dir: Dir): Promise<{ format: number; settings: Share
 
 export const readMind = async (dir: Dir): Promise<Mind | null> => asMind(parse(await dir.read(MIND)))
 
+/** The folder's settings, or null when it holds none this build can read. */
+export async function readSharedSettings(dir: Dir): Promise<SharedSettings | null> {
+  const { format, settings } = await readSettings(dir)
+  return format > FOLDER_FORMAT ? null : settings
+}
+
 /**
  * Only a file named for the id it holds. A sync client keeps a clash as a second
  * file ("<id> (conflicted copy).json"); read as the person, it would pit two
