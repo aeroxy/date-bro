@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { AlertCircle, Heart, RotateCw, Settings, Sparkles, Square, Trash2, User, UserRound, X } from 'lucide-react'
 
 import { ago } from '@/lib/ago'
@@ -21,6 +21,7 @@ import { cn } from '@/lib/cn'
 import { endPhotoSession, photoStatusStore } from '@/lib/photo-session'
 import { applyProposalTo, movedSince, undoProposalIn } from '@/lib/proposals'
 import { applyResearchNotes } from '@/lib/research-notes'
+import { onFolderPull, startFolderSync } from '@/lib/sync/link'
 import { adviceTurn, latestAdvice } from '@/lib/transcript'
 import type { ProfileProposal, ThinkingSummary } from '@/types/coach'
 import { STAGES, type ChatEngine, type DateRecord, type Engine, type Turn } from '@/types/date'
@@ -75,8 +76,16 @@ function staleness(
 }
 
 export default function App() {
-  const { dates, active, activeId, setActiveId, loaded, loadError, create, update, remove } =
+  const { dates, active, activeId, setActiveId, loaded, loadError, create, update, remove, adoptPulled } =
     useDates()
+
+  // The linked folder, if there is one: picked up again on opening, and the
+  // people a sync brings in put in the rail as they land. The settings and the
+  // coach need nothing here, since every run reads them afresh.
+  useEffect(() => {
+    void startFolderSync()
+    return onFolderPull((pulled) => void adoptPulled(pulled))
+  }, [adoptPulled])
   /**
    * Which tab each person is on. This was one global value, and a global tab
    * belongs to nobody: leaving her on Next move, glancing at his You profile
@@ -1312,14 +1321,14 @@ function Welcome({ onSettings }: { onSettings: () => void }) {
         <p className="mx-auto mt-4 max-w-md text-[14px] leading-relaxed text-fg-2">
           Write down what you know about the person you're seeing, paste in your conversation, and
           get an evidence-backed read on them, on you, and on what to do next. Everything stays in
-          this browser.
+          this browser, and in a folder of yours if you link one.
         </p>
         <p className="mx-auto mt-3 max-w-md text-[12.5px] leading-relaxed text-fg-3">
           Add someone in the sidebar to start. First time here, point it at a model in{' '}
           <button onClick={onSettings} className="font-semibold text-action-700 hover:underline">
             Settings
           </button>
-          .
+          , or link the sync folder you use in another browser there, and everything comes across.
         </p>
       </div>
     </main>

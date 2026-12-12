@@ -60,8 +60,10 @@ happens only when the user asks for one, in a tab they are already signed into.
   The background worker exists only to open the app tab and to proxy Qwen.
 - **No Chrome built-in AI.** Gemini Nano can't hold a transcript plus a knowledge base and return
   structured judgement. Deliberately omitted rather than offered and broken.
-- **Everything is local.** Nothing leaves the browser except the model call the user triggers. A
-  photo is one such call: the picture (and nothing else) goes to the *photo reader* profile the
+- **Everything is local.** Nothing leaves the browser except the model call the user triggers, and
+  what the user sends elsewhere on purpose: a record downloaded as markdown, or the copy kept in a
+  sync folder they link to use more than one browser ([lib.md](lib.md#sync)). A photo is a model
+  call too: the picture (and nothing else) goes to the *photo reader* profile the
   user picked, which need not be the profile that writes the coach's answers — Qwen can't read
   images at all.
 - **The knowledge base is versioned as prose, and is only the seed.** `src/coach/knowledge.ts` is

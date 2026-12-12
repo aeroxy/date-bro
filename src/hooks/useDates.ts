@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { deleteDate, listDates, saveDate } from '@/lib/db'
+import { isFolderLinked, personFromFolder } from '@/lib/sync/link'
+import type { Tombstone } from '@/lib/sync/merge'
 import { numberTurns } from '@/lib/transcript'
 import { newDate, type DateRecord } from '@/types/date'
 
@@ -79,6 +81,9 @@ export function useDates() {
 
   const active = dates.find((d) => d.id === activeId) ?? null
 
+  /** Folder reads for `update`, one after another, so updates land in the order they were made. */
+  const folderReads = useRef<Promise<unknown>>(Promise.resolve())
+
   /**
    * `patch` may be a function of the record as it stands right now. Use that
    * form whenever the new value is derived from the old one and time has passed
@@ -94,6 +99,13 @@ export function useDates() {
    * first is the invariant — but this was replacing in place, so a record touched
    * mid-session kept its old slot and showed "just now" from below people last
    * touched days ago, then jumped on reload.
+   *
+   * With a folder linked, the record built on is the newer of this copy and the
+   * folder's. Records merge whole, so a run that started here and lands after
+   * the user added a turn in another browser would otherwise write that turn
+   * away. The read comes before the commit, which is what queues it: a second
+   * update made meanwhile waits its turn and merges from the first one's result.
+   * Unlinked, nothing is awaited and the commit stays synchronous.
    */
   const update = useCallback(
     async (
@@ -109,10 +121,20 @@ export function useDates() {
        */
       opts?: { evidence?: boolean },
     ): Promise<DateRecord | null> => {
-      const current = datesRef.current.find((d) => d.id === id)
-      if (!current) return null
+      let there: DateRecord | null = null
+      if (isFolderLinked()) {
+        const read = folderReads.current.then(() => personFromFolder(id))
+        folderReads.current = read.catch(() => {})
+        // Unreadable is no reason to refuse the write; it goes ahead on this copy.
+        there = await read.catch(() => null)
+      }
+      const mine = datesRef.current.find((d) => d.id === id)
+      if (!mine) return null
+      const current = there && there.updatedAt > mine.updatedAt ? there : mine
       const resolved = typeof patch === 'function' ? patch(current) : patch
-      const now = Date.now()
+      // Past the copy this builds on, whatever this machine's clock says: another
+      // computer's running ahead would otherwise make the new save the older one.
+      const now = Math.max(Date.now(), current.updatedAt + 1)
       // Numbered here rather than left to `saveDate`, because `commit` puts this
       // object in memory and the UI reads the numbers straight out of it. Let
       // storage do it alone and a turn just inserted would render with a
@@ -159,5 +181,35 @@ export function useDates() {
     [activeId, commit],
   )
 
-  return { dates, active, activeId, setActiveId, loaded, loadError, create, update, remove }
+  /**
+   * Catches up with what a folder sync wrote (see `onFolderPull`): the people it
+   * put, read back normalized, and the people it deleted.
+   *
+   * Only those, and each only over an older copy here, rather than the whole list
+   * read again. An edit made while the sync ran is in this list a moment before
+   * it is stored, and a fresh read taken in that moment would put it back the
+   * way it was. The open person stays open if they are still there.
+   */
+  const adoptPulled = useCallback(
+    async ({ put, remove }: { put: string[]; remove: Tombstone[] }) => {
+      if (!put.length && !remove.length) return
+      const stored = new Map((await listDates()).map((d) => [d.id, d]))
+      const deleted = new Map(remove.map((t) => [t.id, t.deletedAt]))
+      const here = new Map(datesRef.current.map((d) => [d.id, d]))
+      for (const id of put) {
+        const theirs = stored.get(id)
+        const mine = here.get(id)
+        if (theirs && (!mine || theirs.updatedAt > mine.updatedAt)) here.set(id, theirs)
+      }
+      for (const [id, deletedAt] of deleted) {
+        if ((here.get(id)?.updatedAt ?? Infinity) <= deletedAt) here.delete(id)
+      }
+      const next = [...here.values()].sort((a, b) => b.updatedAt - a.updatedAt)
+      commit(next)
+      setActiveId((id) => (id && here.has(id) ? id : (next[0]?.id ?? null)))
+    },
+    [commit],
+  )
+
+  return { dates, active, activeId, setActiveId, loaded, loadError, create, update, remove, adoptPulled }
 }

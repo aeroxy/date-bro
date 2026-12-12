@@ -4,6 +4,7 @@ import { Plus, Heart, Search, X } from 'lucide-react'
 import { ago } from '@/lib/ago'
 import { cn } from '@/lib/cn'
 import { searchDates, type Marked, type SearchHit } from '@/lib/search'
+import { FolderNudge } from './FolderSync'
 import { Button } from './ui/Button'
 import { Input } from './ui/Field'
 import { Eyebrow } from './ui/Card'
@@ -79,6 +80,7 @@ export function DateRail({
     <aside className="flex h-full w-[248px] flex-none flex-col border-r border-border bg-surface-sunken">
       <div className="flex items-center gap-2 px-4 pb-3 pt-4">
         <Eyebrow className="flex-1">People · {String(dates.length).padStart(2, '0')}</Eyebrow>
+        <FolderNudge />
         <button
           onClick={() => setAdding((v) => !v)}
           className="rounded-md p-1 text-fg-3 transition hover:bg-surface-muted hover:text-action"

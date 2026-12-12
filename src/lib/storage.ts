@@ -1,4 +1,6 @@
 import { EMPTY_MIND, forkedHeadings, legacyForked, mergeMind, mindText, type Mind } from '@/coach/mind'
+import { folderHooks } from '@/lib/sync/hooks'
+import { mergeSettings, type SettingsDraft, type SharedSettings } from '@/lib/sync/merge'
 import { DEFAULT_CONFIG, newLLMProfile, type CoachSettings, type LLMConfig, type LLMProfile } from '@/types/settings'
 
 const KEYS = {
@@ -6,6 +8,7 @@ const KEYS = {
   activeProfileId: 'dateBroActiveProfileId',
   settings: 'dateBroSettings',
   mind: 'dateBroCoachMind',
+  settingsUpdatedAt: 'dateBroSettingsUpdatedAt',
 } as const
 
 const DEFAULT_SETTINGS: CoachSettings = { customPrompt: '' }
@@ -139,15 +142,56 @@ let mindWrites: Promise<unknown> = Promise.resolve()
  * amendment survives — see `mergeMind`. Omitting it keeps the old behaviour of
  * replacing the document outright, which is right only when the caller knows
  * nothing can have changed under it.
+ *
+ * With a folder linked, "concurrent" takes in another browser: the folder's coach
+ * is what this merges onto when it is newer than this one's. The stamp goes past
+ * the copy merged onto, so a clock behind another machine's can't make a new save
+ * read as the older one.
  */
 export async function saveMind(markdown: string, base?: string): Promise<Mind> {
   const write = mindWrites.then(async () => {
-    const merged = base === undefined ? markdown : mergeMind(base, markdown, mindText(await getMind()))
-    const mind: Mind = { markdown: merged, updatedAt: Date.now(), forked: forkedHeadings(merged) }
+    const [stored, there] = await Promise.all([getMind(), folderHooks.mind?.().catch(() => null)])
+    const latest = there && there.updatedAt > stored.updatedAt ? there : stored
+    const merged = base === undefined ? markdown : mergeMind(base, markdown, mindText(latest))
+    const mind: Mind = {
+      markdown: merged,
+      updatedAt: Math.max(Date.now(), latest.updatedAt + 1),
+      forked: forkedHeadings(merged),
+    }
     await chrome.storage.local.set({ [KEYS.mind]: mind })
+    folderHooks.saved?.({ kind: 'mind', value: mind })
     return mind
   })
   mindWrites = write.catch(() => {})
+  return write
+}
+
+/**
+ * The folder's coach in place of this one, exactly as it was stored there: its
+ * stamp and its forks, so the two read as the same save. Through `saveMind`'s
+ * queue, so a run's amendment landing at the same moment goes before it or after
+ * it, never through it, and only over an older copy, so an amendment that went
+ * first stays. Says whether it wrote.
+ */
+export function restoreMind(mind: Mind): Promise<boolean> {
+  const write = mindWrites.then(async () => {
+    if ((await getMind()).updatedAt > mind.updatedAt) return false
+    await chrome.storage.local.set({ [KEYS.mind]: mind })
+    return true
+  })
+  mindWrites = write.catch(() => {})
+  return write
+}
+
+/**
+ * Queued for the reason `saveMind` is: a Save and a sync both read the settings
+ * before they write them, and two of those interleaved lose one.
+ */
+let settingsWrites: Promise<unknown> = Promise.resolve()
+
+function queueSettings<T>(work: () => Promise<T>): Promise<T> {
+  const write = settingsWrites.then(work)
+  settingsWrites = write.catch(() => {})
   return write
 }
 
@@ -157,15 +201,71 @@ export async function saveMind(markdown: string, base?: string): Promise<Mind> {
  * Three separate writes could half-land — profiles stored but the active id
  * not, leaving the app pointed at a profile that no longer exists, or the other
  * way round. One `set` writes all three keys or none of them.
+ *
+ * And the stamp with them, which is what orders this copy of the settings
+ * against another browser's — see `SharedSettings`. Only here: the "Default" that
+ * `ensureActiveProfile` seeds is nobody's choice, so it must not outrank one.
+ *
+ * `base` is what the draft was loaded from. Pass it and whatever was stored while
+ * the modal was open (a sync from another browser, another tab's Save) survives
+ * wherever the draft left it alone — see `mergeSettings`.
  */
-export async function saveAllSettings(bundle: {
+export function saveAllSettings(bundle: {
   profiles: LLMProfile[]
   activeId: string | null
   settings: CoachSettings
+  base?: SettingsDraft
 }): Promise<void> {
-  await chrome.storage.local.set({
-    [KEYS.llmProfiles]: bundle.profiles,
-    [KEYS.activeProfileId]: bundle.activeId,
-    [KEYS.settings]: bundle.settings,
+  return queueSettings(async () => {
+    const stored = await getSharedSettings()
+    const drafted = { profiles: bundle.profiles, customPrompt: bundle.settings.customPrompt }
+    const { profiles, customPrompt } = bundle.base ? mergeSettings(bundle.base, drafted, stored) : drafted
+    const updatedAt = Math.max(Date.now(), stored.updatedAt + 1)
+    await chrome.storage.local.set({
+      [KEYS.llmProfiles]: profiles,
+      [KEYS.activeProfileId]: bundle.activeId,
+      [KEYS.settings]: { ...bundle.settings, customPrompt },
+      [KEYS.settingsUpdatedAt]: updatedAt,
+    })
+    folderHooks.saved?.({ kind: 'settings', value: { updatedAt, profiles, customPrompt } })
+  })
+}
+
+/**
+ * The half of the settings that travels between browsers — see `SharedSettings`.
+ *
+ * The stamp is derived for settings saved before it existed rather than written
+ * once by a migration: `dateBroSettings` is only ever written by a Save, so its
+ * presence alone says somebody chose these.
+ */
+export async function getSharedSettings(): Promise<SharedSettings> {
+  const stored = await chrome.storage.local.get([KEYS.llmProfiles, KEYS.settings, KEYS.settingsUpdatedAt])
+  const settings = stored[KEYS.settings] as CoachSettings | undefined
+  return {
+    updatedAt: (stored[KEYS.settingsUpdatedAt] as number | undefined) ?? (settings ? 1 : 0),
+    profiles: (stored[KEYS.llmProfiles] as LLMProfile[] | undefined) ?? [],
+    customPrompt: settings?.customPrompt ?? DEFAULT_SETTINGS.customPrompt,
+  }
+}
+
+/**
+ * The folder's shared settings in place of these, keeping its stamp so the two
+ * read as the same save afterwards, and only over older ones, so a Save that
+ * landed first stays. Says whether it wrote.
+ *
+ * What stays is this browser's own: which profile is active and which reads
+ * photos. Either one naming a profile the copy doesn't have falls back the way it
+ * does after a delete — `ensureActiveProfile`, `getPhotoConfig`.
+ */
+export function replaceSharedSettings(shared: SharedSettings): Promise<boolean> {
+  return queueSettings(async () => {
+    const [current, settings] = await Promise.all([getSharedSettings(), getSettings()])
+    if (current.updatedAt > shared.updatedAt) return false
+    await chrome.storage.local.set({
+      [KEYS.llmProfiles]: shared.profiles,
+      [KEYS.settings]: { ...settings, customPrompt: shared.customPrompt },
+      [KEYS.settingsUpdatedAt]: shared.updatedAt,
+    })
+    return true
   })
 }

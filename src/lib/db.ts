@@ -7,6 +7,8 @@ import {
   selfJudgment,
   selfToMarkdown,
 } from '@/coach/profile'
+import { folderHooks } from '@/lib/sync/hooks'
+import type { PeopleChanges, Tombstone } from '@/lib/sync/merge'
 import { adviceTurn, numberTurns, splitReaction } from '@/lib/transcript'
 import type { PersonContext, ProfileProposal, SelfContext, Suggestion } from '@/types/coach'
 import type { DateRecord } from '@/types/date'
@@ -256,7 +258,10 @@ export function migrateReactions(record: DateRecord): DateRecord {
 // to carry the single-`profile` shape. And `numberTurns` runs last, after both
 // of the ones that add turns; see below. `migrateReactions` is the one with no
 // place to be: it reads said turns' text and nothing any other step writes.
-function normalize(record: DateRecord): DateRecord {
+//
+// Exported for the one other way a record comes in: a linked folder's copy of a
+// person, which an older build in another browser may have written.
+export function normalize(record: DateRecord): DateRecord {
   // `numberTurns` last of the turn-touching migrations, and that order is
   // load-bearing. `migrateSeed` *prepends* the old seed blobs as notes, and the
   // positional numbering this replaces was computed after that — `normalize` has
@@ -295,9 +300,91 @@ export async function listDates(): Promise<DateRecord[]> {
 // re-stamp of the kind the note above rules out — a number is an identity the
 // record is missing, not a value the caller already decided.
 export async function saveDate(record: DateRecord): Promise<void> {
-  await (await db()).put('dates', numberTurns(record))
+  const numbered = numberTurns(record)
+  await (await db()).put('dates', numbered)
+  folderHooks.saved?.({ kind: 'person', value: numbered })
 }
 
+/**
+ * Who was deleted, and when, so that a copy of them from before the delete —
+ * another browser's, by way of a linked folder — can't bring them back when it is
+ * merged in. See `mergePeople`.
+ *
+ * In `chrome.storage.local` rather than a second IndexedDB store, which would mean
+ * a version upgrade, and an upgrade waits on every open tab still running the old
+ * code. One map under one key: a person is deleted once, so it stays small.
+ */
+const DELETED_KEY = 'dateBroDeleted'
+
+export async function listDeletions(): Promise<Tombstone[]> {
+  const stored = (await chrome.storage.local.get(DELETED_KEY))[DELETED_KEY] as
+    | Record<string, number>
+    | undefined
+  return Object.entries(stored ?? {}).map(([id, deletedAt]) => ({ id, deletedAt }))
+}
+
+/**
+ * Queued for the reason `saveMind` is: a read-modify-write of one key, which two
+ * writers interleaving would lose one of. `.catch` on the tail, so a failed write
+ * still rejects for its caller and leaves the queue usable.
+ */
+let deletionWrites: Promise<unknown> = Promise.resolve()
+
+function changeDeletions(bury: Tombstone[], unbury: string[]): Promise<void> {
+  const write = deletionWrites.then(async () => {
+    const stored = (await chrome.storage.local.get(DELETED_KEY))[DELETED_KEY] as
+      | Record<string, number>
+      | undefined
+    const next = { ...stored }
+    for (const id of unbury) delete next[id]
+    for (const t of bury) next[t.id] = Math.max(next[t.id] ?? 0, t.deletedAt)
+    await chrome.storage.local.set({ [DELETED_KEY]: next })
+  })
+  deletionWrites = write.catch(() => {})
+  return write
+}
+
+// The deletion is recorded before the record goes. Half-landed that way round,
+// the person is still here under a deletion newer than they are, which the next
+// merge finishes; the other way round, the next sync quietly brings them back.
+//
+// And stamped no earlier than the copy it deletes, whatever this machine's clock
+// says: a copy saved on a computer whose clock runs ahead would otherwise outrank
+// the delete, and bring the person back the same way. A tie goes to the delete.
 export async function deleteDate(id: string): Promise<void> {
+  const here = await (await db()).get('dates', id)
+  const tombstone = { id, deletedAt: Math.max(Date.now(), here?.updatedAt ?? 0) }
+  await changeDeletions([tombstone], [])
   await (await db()).delete('dates', id)
+  folderHooks.saved?.({ kind: 'person', value: tombstone })
+}
+
+/**
+ * What a sync took from a linked folder, written here: the deletions first, for
+ * the reason `deleteDate` records its own first, then the records in one
+ * transaction.
+ *
+ * Each record lands only over an older copy, checked inside that transaction:
+ * the person may have been saved here since the sync read them, and that save is
+ * newer than anything the sync chose. A deletion likewise removes only a copy
+ * saved at or before it.
+ *
+ * Numbered on the way in, as `saveDate` does, so a copy from a build that never
+ * numbered its turns is stored with them.
+ */
+export async function applyPeopleChanges({ put, remove, bury, unbury }: PeopleChanges): Promise<void> {
+  if (bury.length || unbury.length) await changeDeletions(bury, unbury)
+  if (!put.length && !remove.length) return
+  const tx = (await db()).transaction('dates', 'readwrite')
+  await Promise.all([
+    ...put.map(async (record) => {
+      const here = await tx.store.get(record.id)
+      if (!here || here.updatedAt < record.updatedAt) await tx.store.put(numberTurns(record))
+    }),
+    ...remove.map(async ({ id, deletedAt }) => {
+      const here = await tx.store.get(id)
+      if (here && here.updatedAt <= deletedAt) await tx.store.delete(id)
+    }),
+    tx.done,
+  ])
 }

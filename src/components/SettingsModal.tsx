@@ -11,8 +11,11 @@ import {
 } from '@/lib/aistudio/wire'
 import { cn } from '@/lib/cn'
 import { QWEN_MODELS, refreshQwenDeviceId } from '@/lib/qwen/qwen-service'
-import { ensureActiveProfile, getSettings, saveAllSettings } from '@/lib/storage'
+import { ensureActiveProfile, getSettings, getSharedSettings, saveAllSettings } from '@/lib/storage'
+import { onFolderPull } from '@/lib/sync/link'
+import { mergeProfiles, type SettingsDraft } from '@/lib/sync/merge'
 import { newLLMProfile, type LLMBackend, type LLMConfig, type LLMProfile } from '@/types/settings'
+import { FolderSection } from './FolderSync'
 import { Button } from './ui/Button'
 import { Eyebrow } from './ui/Card'
 import { Field, Input, Textarea } from './ui/Field'
@@ -110,6 +113,9 @@ export function SettingsModal({
   const [aistudioLoading, setAistudioLoading] = useState(false)
   const [aistudioError, setAistudioError] = useState<string | null>(null)
   const [aistudioRefresh, setAistudioRefresh] = useState(0)
+  // What the draft was loaded from, so that what a folder sync stores while the
+  // modal is open is merged into it rather than saved over: see `mergeSettings`.
+  const base = useRef<SettingsDraft | null>(null)
 
   useEffect(() => {
     if (!open) return
@@ -124,6 +130,7 @@ export function SettingsModal({
           getSettings(),
         ])
         if (cancelled) return
+        base.current = { profiles: p, customPrompt: settings.customPrompt }
         setProfiles(p)
         setActive(id)
         setCustomPrompt(settings.customPrompt)
@@ -138,6 +145,28 @@ export function SettingsModal({
       cancelled = true
     }
   }, [open])
+
+  // A sync that brought settings from another browser, linking a folder from this
+  // modal included, shows up here at once, merged with whatever is being edited.
+  useEffect(() => {
+    if (!open) return
+    return onFolderPull(({ settings }) => {
+      if (!settings) return
+      void getSharedSettings().then((latest) => {
+        const was = base.current
+        if (!was) return
+        base.current = { profiles: latest.profiles, customPrompt: latest.customPrompt }
+        setProfiles((draft) => mergeProfiles(was.profiles, draft, latest.profiles))
+        setCustomPrompt((draft) => (draft === was.customPrompt ? latest.customPrompt : draft))
+      })
+    })
+  }, [open])
+
+  // That merge can take away the profile on screen (deleted in the other browser,
+  // untouched here), which would leave the modal on its loading spinner.
+  useEffect(() => {
+    if (profiles.length && !profiles.some((p) => p.id === activeId)) setActive(profiles[0]!.id)
+  }, [profiles, activeId])
 
   const current = profiles.find((p) => p.id === activeId)
   const isAnthropic = current?.config.backend === 'anthropic'
@@ -200,6 +229,7 @@ export function SettingsModal({
         profiles,
         activeId,
         settings: { customPrompt, photoProfileId: photoReader || undefined },
+        base: base.current ?? undefined,
       })
     } catch (e) {
       setSaveError((e as Error).message)
@@ -624,8 +654,8 @@ export function SettingsModal({
                 label="API key"
                 hint={
                   isAnthropic
-                    ? 'sent as x-api-key — stored locally, never leaves your browser'
-                    : 'stored locally, never leaves your browser'
+                    ? 'sent as x-api-key — kept in this browser and any sync folder you link'
+                    : 'kept in this browser and any sync folder you link'
                 }
               >
                 <Input
@@ -834,6 +864,8 @@ export function SettingsModal({
               }
             />
           </Field>
+
+          <FolderSection />
         </div>
       )}
     </Modal>
