@@ -575,7 +575,7 @@ describe('buildGenerateContentRequest', () => {
       [null, null, 10, 5],
     ])
     const gen = body[3] as unknown[]
-    expect(gen[3]).toBe(32768)
+    expect(gen[3]).toBe(65536)
     expect(gen[7]).toBe('application/json')
     expect((gen[8] as unknown[])[0]).toBe(6)
     expect(gen[13]).toBe(1)
@@ -616,6 +616,24 @@ describe('buildGenerateContentRequest', () => {
       thinkingLevel: 'Minimal',
     })
     expect((minimal[3] as unknown[])[16]).toEqual([1, null, null, 4])
+  })
+
+  test("asks for each model's own output limit, and 32768 when the model list didn't load", () => {
+    const maxOut = (modelInfo?: AIStudioModelInfo) =>
+      (
+        buildGenerateContentRequest({
+          model: modelInfo?.id ?? 'gemini-4-hydrogen',
+          modelInfo,
+          contents: [[[[null, 'Hi']], 'user']],
+          systemText: '',
+          botguardToken: '!tok',
+          search: false,
+          schema: null,
+        })[3] as unknown[]
+      )[3]
+    expect(maxOut(hydrogenInfo)).toBe(65536)
+    expect(maxOut(gemmaInfo)).toBe(32768)
+    expect(maxOut(undefined)).toBe(32768)
   })
 })
 

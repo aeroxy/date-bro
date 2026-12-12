@@ -42,8 +42,12 @@ import type { ChatCompletionWithToolsResult, ToolCall, ToolDefinition } from '@/
  */
 
 const READY_MS = 45_000
-/** Close the background tab after 3 idle minutes so Chrome doesn't hold a stale tab forever. */
-const IDLE_CLOSE_MS = 3 * 60_000
+/**
+ * Close the background tab after 10 idle minutes. Long enough to read an answer and
+ * ask again without a cold start (a page load and a fresh BotGuard VM): at 3 minutes,
+ * nearly every run opened a new tab. Short enough not to keep a heavy tab all day.
+ */
+const IDLE_CLOSE_MS = 10 * 60_000
 
 export interface AIStudioCallOptions {
   signal?: AbortSignal
@@ -62,7 +66,7 @@ let inFlight = 0
 let closeTimer: ReturnType<typeof setTimeout> | undefined
 
 // The idle close is a timer in this page and dies with it: a page closed or
-// reloaded inside those three minutes left the tab open for the rest of the
+// reloaded inside those ten minutes left the tab open for the rest of the
 // session, and the next page, knowing nothing of it, opened another.
 globalThis.addEventListener?.('pagehide', () => {
   if (ownTab !== null) chrome.tabs.remove(ownTab).catch(() => {})
