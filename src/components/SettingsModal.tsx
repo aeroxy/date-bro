@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { ExternalLink, Plus, RefreshCw, Trash2 } from 'lucide-react'
 
+import { listAIStudioAccounts, listAIStudioModels } from '@/lib/aistudio/bridge'
+import {
+  AISTUDIO_THINKING_LEVELS,
+  DEFAULT_AISTUDIO_MODEL,
+  type AIStudioAccount,
+  type AIStudioModelInfo,
+  type AIStudioThinkingLevel,
+} from '@/lib/aistudio/wire'
 import { cn } from '@/lib/cn'
 import { QWEN_MODELS, refreshQwenDeviceId } from '@/lib/qwen/qwen-service'
 import { ensureActiveProfile, getSettings, saveAllSettings } from '@/lib/storage'
@@ -97,6 +105,11 @@ export function SettingsModal({
   const [deviceStatus, setDeviceStatus] = useState<
     { state: 'idle' } | { state: 'working' } | { state: 'done'; message: string }
   >({ state: 'idle' })
+  const [aistudioAccounts, setAistudioAccounts] = useState<AIStudioAccount[] | null>(null)
+  const [aistudioModels, setAistudioModels] = useState<AIStudioModelInfo[] | null>(null)
+  const [aistudioLoading, setAistudioLoading] = useState(false)
+  const [aistudioError, setAistudioError] = useState<string | null>(null)
+  const [aistudioRefresh, setAistudioRefresh] = useState(0)
 
   useEffect(() => {
     if (!open) return
@@ -128,8 +141,41 @@ export function SettingsModal({
 
   const current = profiles.find((p) => p.id === activeId)
   const isAnthropic = current?.config.backend === 'anthropic'
+  const isAIStudio = current?.config.backend === 'aistudio'
+  const aistudioAuthUser = current?.config.aistudioAuthUser ?? 0
   const headersError = headersProblem(current?.config.custom_headers)
   const extraBodyError = extraBodyProblem(current?.config.extra_body)
+
+  useEffect(() => {
+    if (!open || !isAIStudio) return
+    let cancelled = false
+    setAistudioLoading(true)
+    setAistudioError(null)
+    ;(async () => {
+      const force = aistudioRefresh > 0
+      const [accountsRes, modelsRes] = await Promise.allSettled([
+        listAIStudioAccounts(),
+        listAIStudioModels(aistudioAuthUser, { force }),
+      ])
+      if (cancelled) return
+      const errors: string[] = []
+      if (accountsRes.status === 'fulfilled') setAistudioAccounts(accountsRes.value)
+      else {
+        setAistudioAccounts([])
+        errors.push((accountsRes.reason as Error).message)
+      }
+      if (modelsRes.status === 'fulfilled') setAistudioModels(modelsRes.value)
+      else {
+        setAistudioModels([])
+        errors.push((modelsRes.reason as Error).message)
+      }
+      setAistudioError(errors[0] ?? null)
+      setAistudioLoading(false)
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [open, isAIStudio, aistudioAuthUser, aistudioRefresh])
 
   // Qwen is left out of the list rather than shown and refused: it can't carry an
   // image, so a choice that can only fail isn't a choice. Derived rather than
@@ -367,6 +413,7 @@ export function SettingsModal({
                 onChange={(backend) => patch({ backend: backend as LLMBackend })}
                 options={[
                   { value: 'qwen-chat', label: 'Qwen — free, uses your browser session' },
+                  { value: 'aistudio', label: 'Google AI Studio — free, uses your browser session' },
                   { value: 'openai', label: 'Bring your own key (OpenAI-compatible)' },
                   { value: 'anthropic', label: 'Bring your own key (Anthropic /v1/messages)' },
                 ]}
@@ -405,6 +452,139 @@ export function SettingsModal({
               {deviceStatus.state === 'done' ? (
                 <p className="font-mono text-[11px] text-fg-3">{deviceStatus.message}</p>
               ) : null}
+            </div>
+          ) : current.config.backend === 'aistudio' ? (
+            <div className="space-y-3 rounded-lg border border-border bg-surface-sunken p-4">
+              <p className="text-[12.5px] leading-relaxed text-fg-2">
+                Runs in your logged-in{' '}
+                <a
+                  href="https://aistudio.google.com"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-0.5 font-semibold text-status-700 hover:underline"
+                >
+                  aistudio.google.com <ExternalLink size={11} />
+                </a>{' '}
+                session — no API key, no cost. Calls AI Studio's GenerateContent RPC directly and
+                keeps a quiet background tab to mint BotGuard tokens (closed after a few idle
+                minutes); nothing is saved to your Drive. What you send goes to Google's free tier,
+                which may use it to improve its products. Automating AI Studio is against Google's
+                terms, so use a secondary Google account if you'd rather not risk your main one.
+              </p>
+              {(() => {
+                const selectedModel = current.config.aistudioModel ?? DEFAULT_AISTUDIO_MODEL
+                const selectedModelInfo = aistudioModels?.find((m) => m.id === selectedModel)
+                const modelOptions = (aistudioModels ?? []).map((m) => ({ value: m.id, label: m.displayName }))
+                if (!modelOptions.some((o) => o.value === selectedModel)) {
+                  modelOptions.unshift({
+                    value: selectedModel,
+                    label:
+                      aistudioModels === null
+                        ? `${selectedModel} (loading…)`
+                        : `${selectedModel} (not in free list)`,
+                  })
+                }
+                const availableLevels = selectedModelInfo
+                  ? selectedModelInfo.thinkingLevels
+                  : [...AISTUDIO_THINKING_LEVELS]
+                const thinkingValue =
+                  current.config.aistudioThinkingLevel &&
+                  availableLevels.includes(current.config.aistudioThinkingLevel)
+                    ? current.config.aistudioThinkingLevel
+                    : ''
+                const accountOptions = (aistudioAccounts ?? []).map((a) => ({
+                  value: String(a.authUser),
+                  label: a.email,
+                }))
+                if (!accountOptions.some((o) => o.value === String(aistudioAuthUser))) {
+                  accountOptions.unshift({
+                    value: String(aistudioAuthUser),
+                    label:
+                      aistudioAccounts === null
+                        ? 'Loading accounts…'
+                        : `Account ${aistudioAuthUser + 1} (not signed in)`,
+                  })
+                }
+                return (
+                  <>
+                    <div className="grid grid-cols-2 gap-3">
+                      <Field label="Model" hint={aistudioModels ? `${aistudioModels.length} free models` : 'fetching from AI Studio'}>
+                        <Select
+                          value={selectedModel}
+                          onChange={(aistudioModel) => patch({ aistudioModel })}
+                          options={modelOptions}
+                        />
+                      </Field>
+                      <Field label="Thinking level">
+                        <Select<AIStudioThinkingLevel | ''>
+                          value={thinkingValue}
+                          onChange={(level) => patch({ aistudioThinkingLevel: level || undefined })}
+                          options={[
+                            { value: '', label: "Model's default" },
+                            ...availableLevels.map((l) => ({ value: l, label: l })),
+                          ]}
+                        />
+                      </Field>
+                      <Field label="Research">
+                        <Select
+                          value={current.config.aistudioResearch ?? 'search'}
+                          onChange={(aistudioResearch) => patch({ aistudioResearch })}
+                          options={[
+                            { value: 'search', label: 'Google Search (server-side)' },
+                            { value: 'tools', label: 'Browser tools (web_search + read_page)' },
+                            { value: 'off', label: 'Off — no web research' },
+                          ]}
+                        />
+                      </Field>
+                      <Field label="Google account" hint="signed-in accounts in this browser">
+                        <Select
+                          value={String(aistudioAuthUser)}
+                          onChange={(n) => patch({ aistudioAuthUser: Number(n) })}
+                          options={accountOptions}
+                        />
+                      </Field>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="font-mono text-[11px] text-fg-3">
+                        {aistudioError ??
+                          (aistudioModels
+                            ? `Loaded ${aistudioModels.length} free models · ${aistudioAccounts?.length ?? 0} signed-in account${(aistudioAccounts?.length ?? 0) === 1 ? '' : 's'}`
+                            : 'Loading accounts and models…')}
+                      </p>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setAistudioRefresh((n) => n + 1)}
+                      >
+                        {aistudioLoading ? <Spinner /> : <RefreshCw size={13} />}
+                        Refresh
+                      </Button>
+                    </div>
+                  </>
+                )
+              })()}
+              <label className="flex cursor-pointer items-start gap-2.5">
+                <input
+                  type="checkbox"
+                  checked={current.config.structured_output ?? false}
+                  onChange={(e) => patch({ structured_output: e.target.checked })}
+                  className="mt-0.5 h-3.5 w-3.5 accent-[var(--color-action)]"
+                />
+                <span className="text-[12.5px] leading-relaxed text-fg-2">
+                  <span className="font-semibold text-fg">Structured outputs</span> — AI Studio enforces
+                  the answer's shape, so it almost never needs a retry. Leave on unless AI Studio
+                  starts refusing the schema.
+                </span>
+              </label>
+              <Field label="Timeout (s)" hint="silence before a run is given up on">
+                <Input
+                  type="number"
+                  min={1}
+                  value={current.config.timeout ?? ''}
+                  placeholder="120"
+                  onChange={(e) => patch({ timeout: positiveOrDefault(e.target.value) })}
+                />
+              </Field>
             </div>
           ) : (
             <div className="space-y-3 rounded-lg border border-border bg-surface-sunken p-4">

@@ -31,12 +31,11 @@ export default defineConfig({
   manifest: {
     name: 'Date Bro',
     description: 'AI dating coach — build a picture of your date, and know what to say next',
-    // `cookies` + `declarativeNetRequest` are for the Qwen backend only (it
-    // borrows the user's chat.qwen.ai session). `tabs` + `scripting` have two
-    // users: reading the auth token out of an open Qwen tab, and the five
-    // importers in `lib/import/`, which run an injected function in a
-    // conversation tab the user already has open. `storage` holds settings,
-    // everything else lives in IndexedDB inside the app page.
+    // `cookies` + `declarativeNetRequest` serve the zero-key session backends
+    // (Qwen on chat.qwen.ai and Google AI Studio on alkalimakersuite-pa).
+    // `tabs` + `scripting` serve Qwen's token/device read, AI Studio's BotGuard
+    // mint tab, and the five importers in `lib/import/`. `storage` holds
+    // settings; everything else lives in IndexedDB inside the app page.
     permissions: ['storage', 'tabs', 'scripting', 'cookies', 'declarativeNetRequest'],
     host_permissions: ['*://*/*'],
     icons: {

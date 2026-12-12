@@ -41,7 +41,7 @@ happens only when the user asks for one, in a tab they are already signed into.
 | Styling | Tailwind CSS 4, custom design tokens |
 | Icons | Lucide React |
 | Storage | IndexedDB (`idb`) for records · `chrome.storage.local` for settings and the coach |
-| LLM | OpenAI-compatible HTTP (BYOK) · Anthropic `/v1/messages` (BYOK) · Qwen Chat (delegated agent via the user's `chat.qwen.ai` session) |
+| LLM | OpenAI-compatible HTTP (BYOK) · Anthropic `/v1/messages` (BYOK) · Qwen Chat (delegated agent via the user's `chat.qwen.ai` session) · Google AI Studio (direct `GenerateContent` fetch via the user's `aistudio.google.com` session + background BotGuard mint) |
 | Build | Vite (via WXT) |
 | Package Manager | Bun |
 
@@ -49,7 +49,7 @@ happens only when the user asks for one, in a tab they are already signed into.
 
 - **Manifest:** V3
 - **Permissions:** `storage`, `tabs`, `scripting`, `cookies`, `declarativeNetRequest`
-- **Host Permissions:** `*://*/*` (the user's chosen LLM endpoint + `chat.qwen.ai`)
+- **Host Permissions:** `*://*/*` (the user's chosen LLM endpoint, `chat.qwen.ai`, and `aistudio.google.com` / `alkalimakersuite-pa.clients6.google.com`)
 - **UI Entry:** `app.html`, opened as a full tab from the toolbar action
 - **Version:** see `package.json` (source of truth — do not mirror here)
 

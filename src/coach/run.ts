@@ -1,5 +1,5 @@
 import { createCachedExecutor, executeTool, runAgentWithValidation } from '@/lib/agent'
-import { completeJSON } from '@/lib/llm-client'
+import { completeJSON, type JsonSchemaSpec } from '@/lib/llm-client'
 import { needsConsolidation } from '@/lib/research-notes'
 import { getActiveConfig, getMind, getSettings, saveMind } from '@/lib/storage'
 import { ALL_TOOLS, buildVerdictSchema, VERDICT_NAME } from '@/lib/tools/definitions'
@@ -41,8 +41,9 @@ async function context() {
     getSettings(),
     getMind(),
   ])
-  if (config.backend !== 'qwen-chat' && (!config.base_url.trim() || !config.model.trim())) {
-    throw new Error('Set a base URL and model in Settings, or switch to the Qwen backend.')
+  const keyed = config.backend === 'openai' || config.backend === 'anthropic'
+  if (keyed && (!config.base_url.trim() || !config.model.trim())) {
+    throw new Error('Set a base URL and model in Settings, or switch to the Qwen or AI Studio backend.')
   }
   return { config, customPrompt: settings.customPrompt, mind: mindText(mind) }
 }
@@ -51,12 +52,26 @@ async function context() {
  * Whether — and how — the suggestion engine gets web research this call.
  * Qwen never receives our tool schemas: it's a delegated agent that already
  * researches natively, server-side (see qwen-service.ts's `auto_search`).
- * The keyed backends ('openai', 'anthropic') get `web_search` + `read_page`
- * plus the `provide_verdict` structured-output channel, unless the user has
- * turned tool-calling off for a provider that doesn't support it.
+ * AI Studio defaults to Google Search grounding (`aistudioResearch: 'search'`),
+ * and in `'tools'` mode receives `web_search` + `read_page` with `SUGGESTION_SCHEMA`
+ * (no `provide_verdict` needed because AI Studio supports function calling alongside
+ * structured output). The keyed backends ('openai', 'anthropic') get `web_search` +
+ * `read_page` plus the `provide_verdict` channel unless `tools_enabled === false`.
  */
-function resolveSuggestionOutput(config: LLMConfig): { tools: ToolDefinition[]; verdictName?: string } {
-  if (config.backend === 'qwen-chat' || config.tools_enabled === false) return { tools: [] }
+function resolveSuggestionOutput(config: LLMConfig): {
+  tools: ToolDefinition[]
+  verdictName?: string
+  jsonSchema?: JsonSchemaSpec
+} {
+  if (config.backend === 'aistudio') {
+    if (config.aistudioResearch === 'tools') {
+      return { tools: [...ALL_TOOLS], jsonSchema: SUGGESTION_SCHEMA }
+    }
+    return { tools: [] }
+  }
+  if (config.backend === 'qwen-chat' || config.tools_enabled === false) {
+    return { tools: [] }
+  }
   return { tools: [...ALL_TOOLS, buildVerdictSchema(SUGGESTION_SCHEMA)], verdictName: VERDICT_NAME }
 }
 
@@ -266,7 +281,7 @@ export async function suggestMove(
   onThinking?: (thinking: ThinkingSummary) => void,
 ): Promise<Suggestion> {
   const { config, customPrompt, mind } = await context()
-  const { tools, verdictName } = resolveSuggestionOutput(config)
+  const { tools, verdictName, jsonSchema } = resolveSuggestionOutput(config)
   const messages = buildSuggestionMessages(
     record,
     message,
@@ -306,6 +321,7 @@ export async function suggestMove(
           tools,
           executeTool: createCachedExecutor(executeTool),
           signal,
+          jsonSchema,
           verdictName,
           validate,
           onToolCall: onActivity ? (call) => onActivity(describeToolCall(call)) : undefined,

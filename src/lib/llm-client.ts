@@ -17,6 +17,7 @@ import {
   reasoningSoFar,
   type OpenAIStreamChunk,
 } from './openai-stream'
+import { aistudioChat, aistudioChatWithTools } from './aistudio/bridge'
 import { reasoningFrom, splitThinkBlock, stripThinkBlock, withExtraBody } from './provider-dialect'
 import { normalizeQwenModel } from './qwen/qwen-service'
 import type { ThinkingSummary } from '@/types/coach'
@@ -237,8 +238,37 @@ export async function chatCompletion(
   options: CompletionOptions = {},
 ): Promise<string> {
   if (config.backend === 'qwen-chat') return qwenCompletion(config, messages, options)
+  if (config.backend === 'aistudio') return aistudioCompletion(config, messages, options)
   if (config.backend === 'anthropic') return anthropicCompletion(config, messages, options)
   return openAICompletion(config, messages, options)
+}
+
+/**
+ * Calls AI Studio's private `GenerateContent` RPC directly via streaming `fetch`
+ * from the app page, minting the required BotGuard token in a background
+ * `aistudio.google.com` tab (see `aistudio/bridge.ts`). Strict output sends the
+ * engine's schema as a JSPB `Schema` when the profile asks for it; prose calls
+ * never get one. Inline images ride in `part[2]` directly.
+ */
+async function aistudioCompletion(
+  config: LLMConfig,
+  messages: ChatMessage[],
+  options: CompletionOptions,
+): Promise<string> {
+  return aistudioChat(
+    config,
+    messages.map(({ role, content, images }) => ({
+      role,
+      content: wellFormed(content),
+      ...(images?.length ? { images } : {}),
+    })),
+    {
+      signal: options.signal,
+      onThinking: options.onThinking,
+      schema: !options.prose && config.structured_output && options.jsonSchema ? options.jsonSchema.schema : null,
+      idleMs: resolveTimeout(config),
+    },
+  )
 }
 
 /**
@@ -854,8 +884,33 @@ export async function chatCompletionWithTools(
     const content = await chatCompletion(config, messages, {
       signal: options.signal,
       onThinking: options.onThinking,
+      jsonSchema: options.jsonSchema,
     })
     return { content }
+  }
+  if (config.backend === 'aistudio') {
+    if (options.tools.length && config.aistudioResearch !== 'tools') {
+      throw new Error(
+        "AI Studio only takes client tools when Research is set to 'Browser tools'. Route this through completeJSON instead.",
+      )
+    }
+    return aistudioChatWithTools(
+      config,
+      messages.map(({ role, content, images, tool_call_id, tool_calls }) => ({
+        role,
+        content: wellFormed(content),
+        ...(images?.length ? { images } : {}),
+        ...(tool_call_id ? { tool_call_id } : {}),
+        ...(tool_calls?.length ? { tool_calls: wellFormed(tool_calls) } : {}),
+      })),
+      {
+        signal: options.signal,
+        onThinking: options.onThinking,
+        tools: options.tools,
+        schema: config.structured_output && options.jsonSchema ? options.jsonSchema.schema : null,
+        idleMs: resolveTimeout(config),
+      },
+    )
   }
   if (config.backend === 'anthropic') {
     return anthropicRequest(
