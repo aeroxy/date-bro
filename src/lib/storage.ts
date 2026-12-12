@@ -151,7 +151,8 @@ let mindWrites: Promise<unknown> = Promise.resolve()
 export async function saveMind(markdown: string, base?: string): Promise<Mind> {
   const write = mindWrites.then(async () => {
     const [stored, there] = await Promise.all([getMind(), folderHooks.mind?.().catch(() => null)])
-    const latest = there && there.updatedAt > stored.updatedAt ? there : stored
+    // The folder's on a tie, as a sync settles one.
+    const latest = there && there.updatedAt >= stored.updatedAt ? there : stored
     const merged = base === undefined ? markdown : mergeMind(base, markdown, mindText(latest))
     const mind: Mind = {
       markdown: merged,
@@ -221,7 +222,8 @@ export function saveAllSettings(bundle: {
 }): Promise<void> {
   return queueSettings(async () => {
     const [stored, there] = await Promise.all([getSharedSettings(), folderHooks.settings?.().catch(() => null)])
-    const latest = there && there.updatedAt > stored.updatedAt ? there : stored
+    // The folder's on a tie, as a sync settles one.
+    const latest = there && there.updatedAt >= stored.updatedAt ? there : stored
     const drafted = { profiles: bundle.profiles, customPrompt: bundle.settings.customPrompt }
     const { profiles, customPrompt } = bundle.base ? mergeSettings(bundle.base, drafted, latest) : drafted
     const updatedAt = Math.max(Date.now(), latest.updatedAt + 1)

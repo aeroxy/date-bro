@@ -872,8 +872,9 @@ so is one not named for the id inside it, which is how a sync client keeps a cla
 folder wins a tie**. Only never-saved seeds tie, and every browser taking the folder's is what stops
 two of them trading seeds on every sync. Two copies alike but for the stamp leave the newer stamp in the
 folder (a save here whose write didn't land), since it is what the next save anywhere builds past.
-`join` is the first sync after a pick and the only one that combines; a joined copy the folder refuses,
-because another browser saved a newer one while this one joined, is joined again with that copy. A folder whose `format` is newer than this build's is refused whole (`NewerFolderError`), by
+`join` is the first sync after a pick and the only one that combines. On a join, a copy either side
+refuses is one saved there while the join ran (a Settings Save just after the pick, a save in another
+browser), and the join goes again with both copies as they then stand. A folder whose `format` is newer than this build's is refused whole (`NewerFolderError`), by
 a sync and by every write copied to it, since another browser's newer build can upgrade it between two
 syncs.
 
@@ -895,7 +896,10 @@ replaces it, and a queued sync is bound to the folder it was queued for: the foc
 the picker closes must not sync the new folder ahead of its join. That join is kept with the handle
 (`joining`) until one finishes, so a join that fails, or a page closed before it ends, is done by the
 next sync, Try again and Allow included, rather than left to "newer wins", which keeps one browser's
-profiles and drops the other's. Access can lapse (a browser restart,
+profiles and drops the other's. Until it has run, the folder's settings and coach are another browser's
+rather than a newer copy of this one's, so nothing here is built on them (`folderHooks.settings` and
+`.mind` answer null) and none of this browser's own is copied over them; people are copied as usual,
+since each merges on its own. Access can lapse (a browser restart,
 unless the user chose "Allow on every visit") and only a click may ask again, so the link pauses at
 `needs-access` until `allowFolder` runs from one; what changed meanwhile is merged by the sync that
 follows. A record from the folder that `normalize` would throw on is dropped at the door. What a sync

@@ -237,10 +237,17 @@ async function level<T extends { updatedAt: number }>(
     reread: () => Promise<[T, T | null]>
   },
 ): Promise<boolean> {
-  if (!theirs) {
-    await rules.write(ours)
-    return false
+  // A copy refused is one saved on that side while this ran, newer than what this
+  // decided on. Outside a join, it is simply the copy that wins. On a join (a
+  // Settings Save just after the pick, a save in another browser meanwhile), it
+  // goes again with both copies as they now stand, or what only one side had would
+  // be left to that newer copy and lost.
+  const again = async (took: boolean) => {
+    if (!rules.join) return took
+    const [mine, there] = await rules.reread()
+    return (await level(mine, there, rules)) || took
   }
+  if (!theirs) return (await rules.write(ours)) ? false : again(false)
   if (rules.same(ours, theirs)) {
     // The newer stamp goes to the folder all the same (a copy saved here whose
     // write didn't land): it is what the next save anywhere builds past, so a
@@ -251,16 +258,10 @@ async function level<T extends { updatedAt: number }>(
   if (rules.join && ours.updatedAt > 0 && theirs.updatedAt > 0) {
     const joined = rules.join(ours, theirs)
     const took = await rules.take(joined)
-    if (await rules.write(joined)) return took
-    // The folder kept a copy newer than the join: another browser saved while
-    // this one joined. Joined again, with both copies as they now stand, or what
-    // only this side had would be left to the next sync's "newer wins".
-    const [mine, there] = await rules.reread()
-    return (await level(mine, there, rules)) || took
+    return took && (await rules.write(joined)) ? true : again(took)
   }
-  if (theirs.updatedAt >= ours.updatedAt) return rules.take(theirs)
-  await rules.write(ours)
-  return false
+  if (theirs.updatedAt >= ours.updatedAt) return (await rules.take(theirs)) || again(false)
+  return (await rules.write(ours)) ? false : again(false)
 }
 
 /**

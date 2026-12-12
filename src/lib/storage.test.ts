@@ -133,6 +133,26 @@ describe('saveAllSettings with the draft it was loaded from', () => {
     expect(shared.updatedAt).toBe(ahead + 1)
   })
 
+  test("goes onto the folder's copy on a tie, as a sync settles one", async () => {
+    seed()
+    const base = { profiles: [profile('text', 'text-model'), profile('vision', 'vision-model')], customPrompt: '' }
+    // Two different copies under one stamp: the stored settings read as 1, saved before stamps existed.
+    folderHooks.settings = async () => ({
+      updatedAt: 1,
+      profiles: [...base.profiles, profile('there', 'added there')],
+      customPrompt: '',
+    })
+    try {
+      await saveAllSettings({ profiles: base.profiles, activeId: 'text', settings: { customPrompt: 'mine' }, base })
+    } finally {
+      folderHooks.settings = undefined
+    }
+
+    const shared = await getSharedSettings()
+    expect(shared.profiles.map((p) => p.id)).toEqual(['text', 'vision', 'there'])
+    expect(shared.customPrompt).toBe('mine')
+  })
+
   test('an active profile the merge dropped falls back to the first', async () => {
     seed()
     const base = { profiles: [profile('text', 'text-model'), profile('vision', 'vision-model')], customPrompt: '' }
