@@ -146,6 +146,42 @@ export async function fetchWhatsApp(args: FetchArgs) {
     if (chat.msgs.msgLoadState?.noEarlierMsgs || after === before) st.done = true
   }
 
+  // Reactions are not on the message: the app keeps them in their own
+  // collection and fills it as bubbles render, so `get` only knows the messages
+  // that have been on screen. `find` reads the rest from storage (checked on a
+  // live chat: 13 found by `get`, 25 by `find`). One emoji per person who
+  // reacted; the aggregate is the fallback for when the senders list is absent.
+  // Fetched before the snapshot below is taken, so no await sits between that
+  // snapshot and the end of the pass — a message arriving during the lookups
+  // is in the snapshot instead of lost to a pass that then reports `done`.
+  // Parallel, and raced against a clock: a lookup that never settles must not
+  // hold the injection open, and a hidden tab's throttled timers still end it.
+  const reactionsOf = new Map<string, string>()
+  let unreadable = 0
+  const pending = chat.msgs
+    .getModelsArray()
+    .filter((m: any) => kept(m) && !st.sent.has(String(m.id)))
+  await Promise.race([
+    Promise.all(
+      pending.map(async (m: any) => {
+        try {
+          const entry = await Reactions.find(m.id)
+          let found = ''
+          for (const agg of entry?.reactions?.getModelsArray?.() || []) {
+            const senders = agg.senders?.getModelsArray?.() || []
+            found += senders.length ? senders.map((x: any) => x.reactionText || '').join('') : agg.aggregateEmoji || ''
+          }
+          if (found) reactionsOf.set(String(m.id), found)
+        } catch {
+          unreadable++
+        }
+      }),
+    ),
+    sleep(15000).then(() => {
+      unreadable++
+    }),
+  ])
+
   const messages: RawMessage[] = []
   const models = chat.msgs.getModelsArray()
   // The album message carries no list of its items; each item points back at it
@@ -165,22 +201,7 @@ export async function fetchWhatsApp(args: FetchArgs) {
     st.sent.add(key)
     if (!kept(m)) continue
     const q = m.quotedMsg
-    let reactions = ''
-    try {
-      // Reactions are not on the message: the app keeps them in their own
-      // collection and fills it as bubbles render, so `get` only knows the
-      // messages that have been on screen. `find` reads the rest from storage
-      // (checked on a live chat: 13 found by `get`, 25 by `find`). One emoji per
-      // person who reacted, the way a reply to a message shows them; the
-      // aggregate is the fallback for when the senders list is absent.
-      const entry = await Reactions.find(m.id)
-      for (const agg of entry?.reactions?.getModelsArray?.() || []) {
-        const senders = agg.senders?.getModelsArray?.() || []
-        reactions += senders.length ? senders.map((s: any) => s.reactionText || '').join('') : agg.aggregateEmoji || ''
-      }
-    } catch {
-      // A message whose reactions can't be read still imports, without them.
-    }
+    const reactions = reactionsOf.get(key) || ''
     messages.push({
       id: key,
       // `t` is whole seconds, so a burst of messages inside one second would
@@ -212,7 +233,9 @@ export async function fetchWhatsApp(args: FetchArgs) {
     peer: chat.formattedTitle || chat.name || chatId,
     messages,
     done: st.done,
-    note: null,
+    // A message whose reactions can't be read still imports, without them, and
+    // the user is told rather than left to wonder where they went.
+    note: unreadable ? 'Some reactions could not be read from WhatsApp, so those messages came in without them.' : null,
   }
   // Only needed between passes; once the walk is finished it is a Set of every
   // message id left sitting on the user's WhatsApp tab.
