@@ -27,9 +27,11 @@ export async function fetchWhatsApp(args: FetchArgs) {
 
   let Collections: any
   let LoadMessages: any
+  let Reactions: any
   try {
     Collections = req('WAWebCollections')
     LoadMessages = req('WAWebChatLoadMessages')
+    Reactions = Collections.Reactions
   } catch (e) {
     return { error: `WhatsApp module missing (${(e as Error).message}) — the bundle moved.` }
   }
@@ -163,6 +165,22 @@ export async function fetchWhatsApp(args: FetchArgs) {
     st.sent.add(key)
     if (!kept(m)) continue
     const q = m.quotedMsg
+    let reactions = ''
+    try {
+      // Reactions are not on the message: the app keeps them in their own
+      // collection and fills it as bubbles render, so `get` only knows the
+      // messages that have been on screen. `find` reads the rest from storage
+      // (checked on a live chat: 13 found by `get`, 25 by `find`). One emoji per
+      // person who reacted, the way a reply to a message shows them; the
+      // aggregate is the fallback for when the senders list is absent.
+      const entry = await Reactions.find(m.id)
+      for (const agg of entry?.reactions?.getModelsArray?.() || []) {
+        const senders = agg.senders?.getModelsArray?.() || []
+        reactions += senders.length ? senders.map((s: any) => s.reactionText || '').join('') : agg.aggregateEmoji || ''
+      }
+    } catch {
+      // A message whose reactions can't be read still imports, without them.
+    }
     messages.push({
       id: key,
       // `t` is whole seconds, so a burst of messages inside one second would
@@ -186,6 +204,7 @@ export async function fetchWhatsApp(args: FetchArgs) {
       // because this runs injected, where nothing can be imported.
       reply: q ? Array.from(textOf(q) || MEDIA[q.type] || q.type || '').slice(0, 60).join('') : null,
       via: m.isForwarded ? 'forwarded' : null,
+      reactions: reactions || null,
     })
   }
 
