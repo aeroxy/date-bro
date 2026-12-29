@@ -182,6 +182,39 @@ export async function fetchWhatsApp(args: FetchArgs) {
     }),
   ])
 
+  // A voice note's words, when the WA Voice Transcriber extension already wrote
+  // them. They live in that extension's storage, which this one can't read, so it
+  // is asked through the page both run in: it marks `<html>` when it's listening
+  // and answers a `postMessage` with what it holds for each `{ id, filehash }`
+  // (the id is the row's `data-id`, the last field of the message key). Only
+  // what it made from this exact audio comes back. Before the snapshot, for the
+  // same reason as the reactions, and bounded the same way.
+  const transcriptOf = new Map<string, string>()
+  const voice = pending.filter((m: any) => m.type === 'ptt' && m.filehash && m.id?.id)
+  if (voice.length && document.documentElement.hasAttribute('data-wavt-bridge')) {
+    const nonce = Math.random().toString(36).slice(2)
+    let hear: (e: MessageEvent) => void = () => {}
+    await Promise.race([
+      new Promise<void>((resolve) => {
+        hear = (e: MessageEvent) => {
+          const d = e.data
+          if (e.source !== window || d?.wavt !== 'transcripts' || d.nonce !== nonce) return
+          for (const [id, text] of Object.entries(d.texts || {})) {
+            if (typeof text === 'string' && text.trim()) transcriptOf.set(id, text)
+          }
+          resolve()
+        }
+        window.addEventListener('message', hear)
+        window.postMessage(
+          { wavt: 'transcripts?', nonce, items: voice.map((m: any) => ({ id: m.id.id, filehash: m.filehash })) },
+          location.origin,
+        )
+      }),
+      sleep(5000),
+    ])
+    window.removeEventListener('message', hear)
+  }
+
   const messages: RawMessage[] = []
   const models = chat.msgs.getModelsArray()
   // The album message carries no list of its items; each item points back at it
@@ -215,7 +248,9 @@ export async function fetchWhatsApp(args: FetchArgs) {
       order: m.t * 1e6 + (i - models.length),
       ts: m.t * 1000,
       out: !!m.id.fromMe,
-      text: textOf(m),
+      // A transcript reads as what was said, after the `voice message 0:42` label,
+      // the way the WeChat export writes one.
+      text: (m.type === 'ptt' && transcriptOf.get(m.id?.id)) || textOf(m),
       media: m.type === 'chat' ? null : mediaLabel(m),
       // A payload bound, not the wire's protection — `render.ts`'s `clip` re-cuts
       // every reply to 40 code points, and that is the one guarding the request.
