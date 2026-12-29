@@ -182,38 +182,44 @@ export async function fetchWhatsApp(args: FetchArgs) {
     }),
   ])
 
-  // A voice note's words, when the WA Voice Transcriber extension already wrote
-  // them. They live in that extension's storage, which this one can't read, so it
-  // is asked through the page both run in: it marks `<html>` when it's listening
-  // and answers a `postMessage` with what it holds for each `{ id, filehash }`
-  // (the id is the row's `data-id`, the last field of the message key). Only
-  // what it made from this exact audio comes back. Before the snapshot, for the
-  // same reason as the reactions, and bounded the same way.
-  const transcriptOf = new Map<string, string>()
-  const voice = pending.filter((m: any) => m.type === 'ptt' && m.filehash && m.id?.id)
-  if (voice.length && document.documentElement.hasAttribute('data-wavt-bridge')) {
+  // A voice note's words, when the Social Voice Transcriber extension already
+  // wrote them. They live in that extension's storage, which this one can't
+  // read, so it is asked through the page both run in: it marks `<html>` with
+  // `data-svt-bridge` when it's listening and answers a `postMessage` with what
+  // it holds for each `{ id, audio }`, only what it made from that exact audio.
+  // Bounded, so an extension that never answers can't hold the import open.
+  // Spelled out in each driver because this runs injected.
+  const askTranscripts = async (items: { id: string; audio: string }[]) => {
+    const texts = new Map<string, string>()
+    if (!items.length || !document.documentElement.hasAttribute('data-svt-bridge')) return texts
     const nonce = Math.random().toString(36).slice(2)
     let hear: (e: MessageEvent) => void = () => {}
     await Promise.race([
       new Promise<void>((resolve) => {
         hear = (e: MessageEvent) => {
           const d = e.data
-          if (e.source !== window || d?.wavt !== 'transcripts' || d.nonce !== nonce) return
+          if (e.source !== window || d?.svt !== 'transcripts' || d.nonce !== nonce) return
           for (const [id, text] of Object.entries(d.texts || {})) {
-            if (typeof text === 'string' && text.trim()) transcriptOf.set(id, text)
+            if (typeof text === 'string' && text.trim()) texts.set(id, text)
           }
           resolve()
         }
         window.addEventListener('message', hear)
-        window.postMessage(
-          { wavt: 'transcripts?', nonce, items: voice.map((m: any) => ({ id: m.id.id, filehash: m.filehash })) },
-          location.origin,
-        )
+        window.postMessage({ svt: 'transcripts?', nonce, items }, location.origin)
       }),
       sleep(5000),
     ])
     window.removeEventListener('message', hear)
+    return texts
   }
+  // Before the snapshot below, for the same reason as the reactions. The id is
+  // the row's `data-id`, the last field of the message key; the audio, the
+  // message's `filehash`.
+  const transcriptOf = await askTranscripts(
+    pending
+      .filter((m: any) => m.type === 'ptt' && m.filehash && m.id?.id)
+      .map((m: any) => ({ id: m.id.id, audio: m.filehash })),
+  )
 
   const messages: RawMessage[] = []
   const models = chat.msgs.getModelsArray()

@@ -132,7 +132,7 @@ export async function fetchRed(args: FetchArgs) {
   }
   const read = (
     c: any,
-  ): { text?: string; media?: string; shared?: string; system?: boolean; missing?: boolean } => {
+  ): { text?: string; media?: string; shared?: string; system?: boolean; missing?: boolean; voice?: string } => {
     switch (c.content_type) {
       case 1:
         return { text: c.content || '' }
@@ -145,6 +145,13 @@ export async function fetchRed(args: FetchArgs) {
         return { system: true }
       case 13:
         return { media: `sticker ${nested(c).emojiKey || ''}`.trim() }
+      // A voice message. Labelled as the app labels it, like any other type; the
+      // audio's id is kept so its transcript can be asked for (see below).
+      case 9:
+        return {
+          media: (c.front_chain || 'voice message').replace(/^\[([^\]]*)\]\s*/, '$1 ').trim(),
+          voice: typeof nested(c).voiceFileId === 'string' ? nested(c).voiceFileId : undefined,
+        }
       // A store_id whose body the web tier does not have: the conversation
       // happened in the mobile app, and the app answers "[消息] 点击查看". RED
       // still fabricates a row for it, stamped with the time of *this* request
@@ -245,6 +252,45 @@ export async function fetchRed(args: FetchArgs) {
 
   const rows = Array.from(byId.values()).sort((a, b) => Number(a.store_id) - Number(b.store_id))
 
+  // A voice note's words, when the Social Voice Transcriber extension already
+  // wrote them. They live in that extension's storage, which this one can't
+  // read, so it is asked through the page both run in: it marks `<html>` with
+  // `data-svt-bridge` when it's listening and answers a `postMessage` with what
+  // it holds for each `{ id, audio }`, only what it made from that exact audio.
+  // Bounded, so an extension that never answers can't hold the import open.
+  // Spelled out in each driver because this runs injected.
+  const askTranscripts = async (items: { id: string; audio: string }[]) => {
+    const texts = new Map<string, string>()
+    if (!items.length || !document.documentElement.hasAttribute('data-svt-bridge')) return texts
+    const nonce = Math.random().toString(36).slice(2)
+    let hear: (e: MessageEvent) => void = () => {}
+    await Promise.race([
+      new Promise<void>((resolve) => {
+        hear = (e: MessageEvent) => {
+          const d = e.data
+          if (e.source !== window || d?.svt !== 'transcripts' || d.nonce !== nonce) return
+          for (const [id, text] of Object.entries(d.texts || {})) {
+            if (typeof text === 'string' && text.trim()) texts.set(id, text)
+          }
+          resolve()
+        }
+        window.addEventListener('message', hear)
+        window.postMessage({ svt: 'transcripts?', nonce, items }, location.origin)
+      }),
+      sleep(5000),
+    ])
+    window.removeEventListener('message', hear)
+    return texts
+  }
+  // A RED voice note's id is the message's own, and its audio the `voiceFileId`
+  // inside its content.
+  const transcriptOf = await askTranscripts(
+    rows.flatMap((m) => {
+      const voice = bodies.get(m.id)?.voice
+      return voice ? [{ id: String(m.id), audio: voice }] : []
+    }),
+  )
+
   const messages: RawMessage[] = []
   let missing = 0
   let run = 0
@@ -260,7 +306,9 @@ export async function fetchRed(args: FetchArgs) {
     // RED's own notices — stranger-message limits and the like — are not
     // something either person said.
     if (r.system) continue
-    let text = r.text || ''
+    // A transcript reads as what was said, after the voice label, the way the
+    // WeChat export writes one.
+    let text = r.text || transcriptOf.get(String(m.id)) || ''
     // A run of unreadable messages is marked in place on the next real turn
     // rather than becoming that many invented ones: attached to a line that has
     // an honest speaker and clock, it reads as "before this, N we couldn't get".
