@@ -258,6 +258,46 @@ export async function fetchDiscord(args: FetchArgs) {
     return { text, media: labels.join(' + ') || null, shared: shared || null, forwarded: !!snap }
   }
 
+  // A voice note's words, when the Social Voice Transcriber extension already
+  // wrote them. They live in that extension's storage, which this one can't
+  // read, so it is asked through the page both run in: it marks `<html>` with
+  // `data-svt-bridge` when it's listening and answers a `postMessage` with what
+  // it holds for each `{ id, audio }`, only what it made from that exact audio.
+  // Bounded, so an extension that never answers can't hold the import open.
+  // Spelled out in each driver because this runs injected.
+  const askTranscripts = async (items: { id: string; audio: string }[]) => {
+    const texts = new Map<string, string>()
+    if (!items.length || !document.documentElement.hasAttribute('data-svt-bridge')) return texts
+    const nonce = Math.random().toString(36).slice(2)
+    let hear: (e: MessageEvent) => void = () => {}
+    await Promise.race([
+      new Promise<void>((resolve) => {
+        hear = (e: MessageEvent) => {
+          const d = e.data
+          if (e.source !== window || d?.svt !== 'transcripts' || d.nonce !== nonce) return
+          for (const [id, text] of Object.entries(d.texts || {})) {
+            if (typeof text === 'string' && text.trim()) texts.set(id, text)
+          }
+          resolve()
+        }
+        window.addEventListener('message', hear)
+        window.postMessage({ svt: 'transcripts?', nonce, items }, location.origin)
+      }),
+      sleep(5000),
+    ])
+    window.removeEventListener('message', hear)
+    return texts
+  }
+  // A Discord voice note's id is the message's own (the row the app draws, so a
+  // forward's, not the original's), and its audio the attachment's id.
+  const transcriptOf = await askTranscripts(
+    rows.flatMap((m) => {
+      const src = m.message_snapshots?.[0]?.message || m
+      const a = src.flags & VOICE ? src.attachments?.[0] : null
+      return SPOKEN.has(m.type) && a?.id ? [{ id: String(m.id), audio: String(a.id) }] : []
+    }),
+  )
+
   const messages: RawMessage[] = []
   for (const m of rows) {
     if (!SPOKEN.has(m.type)) continue
@@ -280,7 +320,7 @@ export async function fetchDiscord(args: FetchArgs) {
       order: at,
       ts: at,
       out: m.author?.id !== other.id,
-      text: said.text,
+      text: said.text || transcriptOf.get(String(m.id)) || '',
       media: said.media,
       reply: quote ? Array.from(quote).slice(0, 60).join('') : null,
       via: said.forwarded ? 'forwarded' : null,
