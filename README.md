@@ -51,13 +51,13 @@ Five backends, all zero-install:
 - **Qwen** (default) — runs on your logged-in [chat.qwen.ai](https://chat.qwen.ai) browser session.
   No API key, no cost. Log in there first and keep a tab open the first time.
 - **Google AI Studio** — runs on your logged-in [aistudio.google.com](https://aistudio.google.com) session: calls `MakerSuiteService/GenerateContent` directly via `fetch` (minting its BotGuard token in a quiet background tab), so there is no API key, no cost, and nothing saved to your Drive. Supports Google Search grounding or Date Bro's own browser research tools (`web_search` + `read_page`), structured outputs, and photos. Automating AI Studio is against Google's terms, so expect it to stop working some day, and consider a secondary Google account (Settings lists your signed-in accounts).
-- **Bring your own key, OpenAI-compatible** — any `/chat/completions` endpoint. Presets for OpenAI,
+- **Bring your own key, OpenAI-completion** — any `/chat/completions` endpoint. Presets for OpenAI,
   OpenRouter, DeepSeek, Groq, Ollama, and LM Studio; anything else works with a base URL and a model
   name.
-- **Bring your own key, Anthropic-compatible** — any `/v1/messages` endpoint: the Anthropic API itself, a
+- **Bring your own key, Anthropic-messages** — any `/v1/messages` endpoint: the Anthropic API itself, a
   gateway, or a local proxy. Same deal — base URL plus model name. Streams, so "Show reasoning" can
   put Claude's thinking on screen while you wait.
-- **Bring your own key, Gemini-compatible** — any `generateContent` endpoint: the Gemini API itself, a gateway,
+- **Bring your own key, Gemini-generate** — any `generateContent` endpoint: the Gemini API itself, a gateway,
   or a local proxy. Base URL (with the `/v1beta`) plus model name. Streams, and shows Gemini's thought
   summaries while you wait.
 

@@ -298,7 +298,7 @@ async function qwenCompletion(
   // about an image it was never shown — a confident description of nothing.
   if (messages.some((m) => m.images?.length)) {
     throw new Error(
-      'The Qwen backend has no way to send an image, so the model would describe nothing. Use an OpenAI-compatible, Anthropic or Gemini profile with a vision model.',
+      'The Qwen backend has no way to send an image, so the model would describe nothing. Use an OpenAI, Anthropic or Gemini profile with a vision model.',
     )
   }
 
