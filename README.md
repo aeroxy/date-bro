@@ -54,10 +54,10 @@ Five backends, all zero-install:
 - **Bring your own key, OpenAI-compatible** — any `/chat/completions` endpoint. Presets for OpenAI,
   OpenRouter, DeepSeek, Groq, Ollama, and LM Studio; anything else works with a base URL and a model
   name.
-- **Bring your own key, Anthropic** — any `/v1/messages` endpoint: the Anthropic API itself, a
+- **Bring your own key, Anthropic-compatible** — any `/v1/messages` endpoint: the Anthropic API itself, a
   gateway, or a local proxy. Same deal — base URL plus model name. Streams, so "Show reasoning" can
   put Claude's thinking on screen while you wait.
-- **Bring your own key, Gemini** — any `generateContent` endpoint: the Gemini API itself, a gateway,
+- **Bring your own key, Gemini-compatible** — any `generateContent` endpoint: the Gemini API itself, a gateway,
   or a local proxy. Base URL (with the `/v1beta`) plus model name. Streams, and shows Gemini's thought
   summaries while you wait.
 
