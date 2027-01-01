@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Check, Copy, Download, FileDown } from 'lucide-react'
 
 import { profileWords } from '@/coach/profile'
@@ -18,6 +18,13 @@ export function ExportButton({ onClick }: { onClick: () => void }) {
     </button>
   )
 }
+
+/**
+ * The document in runs of forty whole lines, each keeping its final newline.
+ * Chrome ends a block with a newline only where the text didn't, so selecting
+ * across these copies exactly what one unbroken run of text would.
+ */
+const blocksOf = (text: string) => text.match(/(?:[^\n]*\n){1,40}|[^\n]+/g) ?? []
 
 /**
  * The whole record as one markdown document, to keep or to paste somewhere else.
@@ -47,6 +54,7 @@ export function ExportModal({
   // clipboard when the copied version is already gone.
   const [copied, setCopied] = useState<string | null>(null)
   const markdown = open ? recordToMarkdown(record) : ''
+  const blocks = useMemo(() => blocksOf(markdown), [markdown])
   const isCopied = copied !== null && copied === markdown
 
   const download = () => {
@@ -110,8 +118,19 @@ export function ExportModal({
         The facts, both profiles with what they're based on, the whole conversation, and the
         research notes. Nothing here is sent anywhere — it's built in this tab.
       </p>
+      {/* Blocks, because of accessibility mode, which any Mac app that reads the
+          screen (dictation, window tools) turns on for the whole browser. Chrome
+          then describes the text to that app in units of one text node, and a
+          long history in a single node froze the page for over a second. Out of
+          view, a block is skipped until it's needed, yet Cmd+F and a selection
+          still reach it: a list that rendered only what's on screen would lose
+          both. The height is a guess at a block not yet seen, for the scrollbar. */}
       <pre className="whitespace-pre-wrap break-words rounded-md border border-border bg-surface-sunken px-3.5 py-3 text-[11.5px] leading-relaxed text-fg-2">
-        {markdown}
+        {blocks.map((block, i) => (
+          <div key={i} className="[contain-intrinsic-size:auto_960px] [content-visibility:auto]">
+            {block}
+          </div>
+        ))}
       </pre>
     </Modal>
   )
