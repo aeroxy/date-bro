@@ -86,7 +86,7 @@ State worth knowing about:
   `useEffect` — the wrong position would otherwise be visible for a frame.
 - `activity` and `thinking` are the two live-progress feeds, and a run can have both. `activity`
   accumulates one line per tool call, so it only appears on the keyed backends that run tools;
-  `thinking` is the model's reasoning summary — Qwen, AI Studio and Gemini always, Anthropic when `anthropic_thinking` is on — replaced wholesale on each event. On Anthropic both arrive at once, so `Thinking` picks:
+  `thinking` is the model's reasoning summary — Qwen and AI Studio always, Gemini when the model can think, Anthropic when `anthropic_thinking` is on — replaced wholesale on each event. On Anthropic both arrive at once, so `Thinking` picks:
   `activity` wins the struck-through step list and `thinking.titles` is the fallback, while the
   newest `thinking.thoughts` paragraph renders below either way, in `ThinkingStream`. Nothing caps
   the reasoning anywhere else — `joinThinking` accumulates every delta and `thinking` is sent as
