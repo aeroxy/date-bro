@@ -10,6 +10,7 @@ import {
   type AIStudioThinkingLevel,
 } from '@/lib/aistudio/wire'
 import { cn } from '@/lib/cn'
+import { RESERVED } from '@/lib/provider-dialect'
 import { QWEN_MODELS, refreshQwenDeviceId } from '@/lib/qwen/qwen-service'
 import { ensureActiveProfile, getSettings, getSharedSettings, saveAllSettings } from '@/lib/storage'
 import { onFolderPull } from '@/lib/sync/link'
@@ -94,7 +95,7 @@ function headersProblem(raw?: string): string | null {
  * Mirrors what `withExtraBody` will accept. Looser than `headersProblem` on
  * purpose — a value here can be any JSON, since the whole point is sending a
  * shape we don't know about — so the only structural rule is that the top level
- * is an object. The three dropped fields get a warning rather than an error:
+ * is an object. The dropped fields get a warning rather than an error:
  * the merge strips them and the rest of the object still applies, so "ignored as
  * written" would be a lie about the other keys.
  */
@@ -109,7 +110,7 @@ function extraBodyProblem(raw?: string): string | null {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return 'Needs to be a JSON object of fields to merge into the request. Ignored as written.'
   }
-  const reserved = ['model', 'messages', 'stream'].filter((f) => f in parsed)
+  const reserved = RESERVED.filter((f) => f in parsed)
   return reserved.length
     ? `"${reserved.join('", "')}" can't be set here — that's the request itself. Dropped; the rest still applies.`
     : null
@@ -747,8 +748,7 @@ export function SettingsModal({
                         Mostly for turning thinking on, which each provider does its own way:{' '}
                         <code>{'{"reasoning":{"effort":"high"}}'}</code> on OpenRouter,{' '}
                         <code>{'{"chat_template_kwargs":{"enable_thinking":true}}'}</code> on vLLM.
-                        Once the provider returns reasoning, it shows in the waiting panel — after
-                        the answer lands rather than during, since this path isn't streamed.
+                        Once the provider returns reasoning, it shows in the waiting panel.
                       </>
                     )}
                   </p>

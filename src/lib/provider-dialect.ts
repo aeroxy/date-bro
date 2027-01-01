@@ -47,7 +47,7 @@ export function mergeJSON(
  * every call until it's noticed. Settings shows the parse error while it's being
  * typed, which is where a typo is cheap to see.
  */
-const RESERVED = ['model', 'messages', 'stream', 'contents']
+export const RESERVED = ['model', 'messages', 'stream', 'contents']
 
 export function withExtraBody(
   body: Record<string, unknown>,

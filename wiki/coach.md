@@ -342,7 +342,8 @@ Every engine has three descriptions of its output, because different backends ne
 - **`*_SHAPE`** — a TypeScript-ish sketch pasted into the prompt with inline comments. Models follow
   this far more reliably than raw JSON Schema, and it's the only thing the Qwen backend ever sees.
 - **`*_SCHEMA`** — strict JSON Schema (`additionalProperties: false`, everything `required`), sent as
-  `response_format.json_schema` (`openai`) or `output_config.format` (`anthropic`) only when the user
+  `response_format.json_schema` (`openai`), `output_config.format` (`anthropic`) or
+  `responseJsonSchema` (`gemini`) only when the user
   enables structured output on a provider that supports it.
 - **`validate*`** — coarse structural checks that run on every path. A failure produces one specific
   complaint that goes back to the model with its own bad output attached.
@@ -401,7 +402,7 @@ they're pure re-reads of material the user already provided (plus whatever's alr
   profile — so `chatCompletionWithTools` now throws outright if a non-empty `tools` array ever
   reaches the `qwen-chat` backend, rather than silently short-circuiting and letting a caller go on
   believing it is getting tool calls.
-- **Either keyed backend (`openai` or `anthropic`) with tools on (the default)** → `ALL_TOOLS` (`web_search`, `read_page`) plus
+- **Any keyed backend (`openai`, `anthropic`, `gemini`) with tools on (the default)** → `ALL_TOOLS` (`web_search`, `read_page`) plus
   `buildVerdictSchema(SUGGESTION_SCHEMA)` as the `provide_verdict` channel, run through
   `runAgentWithValidation`. An optional `onActivity` callback fires a human-readable line
   (`"Searching: …"` / `"Reading: …"`) per tool call, which `App.tsx` shows live under the spinner.

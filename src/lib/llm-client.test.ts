@@ -2,7 +2,7 @@
 /// <reference types="bun" />
 import { afterEach, describe, expect, test } from 'bun:test'
 
-import { chatCompletion, wellFormed, type ChatMessage } from './llm-client'
+import { chatCompletion, chatCompletionWithTools, wellFormed, type ChatMessage } from './llm-client'
 import type { LLMConfig } from '@/types/settings'
 
 /** A JSON escape for either half of a surrogate pair, alone on the wire. */
@@ -227,6 +227,63 @@ describe('the gemini backend', () => {
       'https://example.invalid/v1beta/models/aicode/some-model:streamGenerateContent?alt=sse',
     )
     expect((seen[0]!.init.headers as Record<string, string>)['x-goog-api-key']).toBe('k')
+  })
+
+  /** Replies in turn: a string is a 400 body, anything else is one SSE chunk. */
+  const script = (...replies: (string | object)[]) => {
+    const bodies: any[] = []
+    globalThis.fetch = (async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)))
+      const next = replies[bodies.length - 1]!
+      return typeof next === 'string'
+        ? new Response(next, { status: 400 })
+        : new Response(`data: ${JSON.stringify(next)}\n\n`)
+    }) as unknown as typeof fetch
+    return bodies
+  }
+  const chunk = (finishReason: string, ...parts: object[]) => ({ candidates: [{ content: { parts }, finishReason }] })
+  const withThinking = () => {
+    const seen: string[][] = []
+    const call = chatCompletion(config, [{ role: 'user', content: 'hi' }], {
+      onThinking: (t) => seen.push(t.titles),
+    })
+    return { call, seen }
+  }
+
+  test('titles thought summaries, and asks again without them when a model cannot think', async () => {
+    const bodies = script(
+      'Thinking_config.include_thoughts is only enabled when thinking is enabled',
+      chunk('STOP', { text: '**Weighing it**\nhm', thought: true }, { text: 'ok' }),
+    )
+    const { call, seen } = withThinking()
+    expect(await call).toBe('ok')
+    expect(seen).toEqual([['Weighing it']])
+    expect(bodies.map((b) => b.generationConfig.thinkingConfig)).toEqual([{ includeThoughts: true }, undefined])
+  })
+
+  test('any other 400 is thrown, not retried', async () => {
+    const bodies = script('API key not valid')
+    await expect(withThinking().call).rejects.toThrow('API key not valid')
+    expect(bodies).toHaveLength(1)
+  })
+
+  test('asks once more after a botched tool call', async () => {
+    const bodies = script(chunk('MALFORMED_FUNCTION_CALL'), chunk('STOP', { functionCall: { id: 'c', name: 'web_search' } }))
+    const result = await chatCompletionWithTools(config, [{ role: 'user', content: 'hi' }], {
+      tools: [{ type: 'function', function: { name: 'web_search', description: 'd', parameters: {} } }],
+    })
+    expect(result.tool_calls?.map((c) => c.function.name)).toEqual(['web_search'])
+    expect(bodies).toHaveLength(2)
+  })
+
+  test('surfaces a stream error and a blocked prompt, and asks for no JSON in prose', async () => {
+    script({ error: { status: 'UNAVAILABLE', message: 'overloaded' } })
+    await expect(ask()).rejects.toThrow('overloaded')
+    script({ promptFeedback: { blockReason: 'SAFETY' } })
+    await expect(ask()).rejects.toThrow('declined this request (SAFETY)')
+    const bodies = script(chunk('STOP', { text: 'a picture' }))
+    await chatCompletion(config, [{ role: 'user', content: 'hi' }], { prose: true })
+    expect(bodies[0].generationConfig.responseMimeType).toBeUndefined()
   })
 
   test('refuses half an answer', async () => {
