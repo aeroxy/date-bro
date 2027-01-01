@@ -18,7 +18,7 @@ const SKIP_SIGNATURE = 'skip_thought_signature_validator'
 
 /** Marks a call id the reply didn't carry: ours to match results by, not to send back. */
 const LOCAL_ID = 'local-'
-const wireId = (id: string) => (id.startsWith(LOCAL_ID) ? {} : { id })
+const wireId = (id: string) => (!id || id.startsWith(LOCAL_ID) ? {} : { id })
 
 interface Part {
   text?: string

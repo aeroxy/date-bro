@@ -58,6 +58,15 @@ describe('toGeminiContents', () => {
     ])
     expect(contents[0]!.parts[0]!.thoughtSignature).toBe('skip_thought_signature_validator')
   })
+
+  test('leaves out an empty call id', () => {
+    const { contents } = toGeminiContents([
+      { role: 'assistant', content: '', tool_calls: [call('', 'web_search', 'sig')] },
+      { role: 'tool', content: 'found' },
+    ])
+    expect(contents[0]!.parts[0]!.functionCall).toEqual({ name: 'web_search', args: { q: 'x' } })
+    expect(contents[1]!.parts[0]!.functionResponse).toEqual({ name: 'web_search', response: { result: 'found' } })
+  })
 })
 
 describe('buildGeminiBody', () => {
@@ -144,7 +153,7 @@ describe('tool requests and odd replies', () => {
   test('a made-up call id matches the result but is not sent back', () => {
     const state = newGeminiStreamState()
     applyGeminiChunk(state, {
-      candidates: [{ content: { parts: [{ functionCall: { id: '', name: 'a' } }, { functionCall: { name: 'b' } }] } }],
+      candidates: [{ content: { parts: [{ functionCall: { id: '', name: 'a' } }, { functionCall: { id: '', name: 'b' } }] } }],
     })
     const [first, second] = state.tool_calls
     expect(first!.id).not.toBe(second!.id)
