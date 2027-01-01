@@ -16,7 +16,20 @@ export default defineConfig({
     chromiumArgs: ['--hide-crash-restore-bubble'],
   },
   vite: () => ({
-    plugins: [tailwindcss()],
+    plugins: [
+      tailwindcss(),
+      {
+        // The bundler labels each module with its path, absolute for the
+        // background entry, and unminified output keeps the label: without this
+        // every release carries the home folder of whoever built it.
+        name: 'no-local-paths',
+        generateBundle(_, bundle) {
+          for (const file of Object.values(bundle)) {
+            if (file.type === 'chunk') file.code = file.code.replaceAll(`${process.cwd()}/`, '')
+          }
+        },
+      },
+    ],
     define: {
       __VERSION__: JSON.stringify(pkg.version),
       __BUILD_TIME__: JSON.stringify(new Date().toISOString()),
