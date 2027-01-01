@@ -197,8 +197,9 @@ The Gemini counterpart of `anthropic-messages.ts`: pure translation into `conten
 stream. System turns become `systemInstruction`; a `tool` turn becomes a `functionResponse`, named by
 looking its call id up in the assistant turn before it; a round of parallel results is one user turn.
 
-**Call ids** are sent back only when the reply carried one; the `local-` ones we make up to match
-results to calls stay here.
+**Call ids.** Gemini's own id for a call, when it gives one, rides on `ToolCall.providerId` and goes
+back with the call and its result. `ToolCall.id` is always ours, so results match even when a gateway
+leaves ids out or repeats one.
 
 **Thought signatures.** Gemini 3 signs the first function call of a turn and wants it back. The
 signature travels on `ToolCall.thoughtSignature`, as it does for AI Studio. When the first call of a

@@ -16,10 +16,6 @@ import type { LLMConfig } from '@/types/settings'
  */
 const SKIP_SIGNATURE = 'skip_thought_signature_validator'
 
-/** Marks a call id the reply didn't carry: ours to match results by, not to send back. */
-const LOCAL_ID = 'local-'
-const wireId = (id: string) => (!id || id.startsWith(LOCAL_ID) ? {} : { id })
-
 interface Part {
   text?: string
   thought?: boolean
@@ -40,8 +36,8 @@ export function toGeminiContents(messages: ChatMessage[]): {
 } {
   const system: string[] = []
   const contents: Content[] = []
-  // A result names its function, and our `tool` turns only carry the call's id.
-  const names = new Map<string, string>()
+  // A result repeats its call's name and provider id, and our `tool` turns carry neither.
+  const calls = new Map<string, ToolCall>()
 
   // Same-role turns are merged, which puts a round of parallel tool results in
   // one user turn.
@@ -59,12 +55,12 @@ export function toGeminiContents(messages: ChatMessage[]): {
     }
 
     if (message.role === 'tool') {
-      const id = message.tool_call_id ?? ''
+      const call = calls.get(message.tool_call_id ?? '')
       append('user', [
         {
           functionResponse: {
-            ...wireId(id),
-            name: names.get(id) ?? '',
+            id: call?.providerId,
+            name: call?.function.name ?? '',
             response: { result: message.content || '(no output)' },
           },
         },
@@ -77,10 +73,10 @@ export function toGeminiContents(messages: ChatMessage[]): {
     }))
     if (message.content.trim()) parts.push({ text: message.content })
     message.tool_calls?.forEach((call, i) => {
-      names.set(call.id, call.function.name)
+      calls.set(call.id, call)
       const signature = call.thoughtSignature ?? (i === 0 ? SKIP_SIGNATURE : undefined)
       parts.push({
-        functionCall: { ...wireId(call.id), name: call.function.name, args: asObject(call.function.arguments) },
+        functionCall: { id: call.providerId, name: call.function.name, args: asObject(call.function.arguments) },
         ...(signature ? { thoughtSignature: signature } : {}),
       })
     })
@@ -173,7 +169,8 @@ export function applyGeminiChunk(state: GeminiStreamState, chunk: GeminiChunk): 
   for (const part of candidate?.content?.parts ?? []) {
     if (part.functionCall) {
       state.tool_calls.push({
-        id: part.functionCall.id || LOCAL_ID + crypto.randomUUID(),
+        id: crypto.randomUUID(),
+        ...(part.functionCall.id ? { providerId: part.functionCall.id } : {}),
         type: 'function',
         function: {
           name: part.functionCall.name ?? '',
