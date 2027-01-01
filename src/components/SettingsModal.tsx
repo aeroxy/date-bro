@@ -494,9 +494,9 @@ export function SettingsModal({
                 options={[
                   { value: 'qwen-chat', label: 'Qwen — free, uses your browser session' },
                   { value: 'aistudio', label: 'Google AI Studio — free, uses your browser session' },
-                  { value: 'openai', label: 'Bring your own key (OpenAI-compatible)' },
-                  { value: 'anthropic', label: 'Bring your own key (Anthropic-compatible)' },
-                  { value: 'gemini', label: 'Bring your own key (Gemini-compatible)' },
+                  { value: 'openai', label: 'Bring your own key (OpenAI-completion)' },
+                  { value: 'anthropic', label: 'Bring your own key (Anthropic-messages)' },
+                  { value: 'gemini', label: 'Bring your own key (Gemini-generate)' },
                 ]}
               />
             </Field>
