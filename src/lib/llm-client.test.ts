@@ -267,12 +267,23 @@ describe('the gemini backend', () => {
     expect(bodies).toHaveLength(1)
   })
 
-  test('asks once more after a botched tool call', async () => {
-    const bodies = script(chunk('MALFORMED_FUNCTION_CALL'), chunk('STOP', { functionCall: { id: 'c', name: 'web_search' } }))
-    const result = await chatCompletionWithTools(config, [{ role: 'user', content: 'hi' }], {
+  const askWithTool = () =>
+    chatCompletionWithTools(config, [{ role: 'user', content: 'hi' }], {
       tools: [{ type: 'function', function: { name: 'web_search', description: 'd', parameters: {} } }],
     })
-    expect(result.tool_calls?.map((c) => c.function.name)).toEqual(['web_search'])
+
+  test('asks once more after a botched tool call', async () => {
+    for (const slip of ['MALFORMED_FUNCTION_CALL', 'UNEXPECTED_TOOL_CALL']) {
+      const bodies = script(chunk(slip), chunk('STOP', { functionCall: { id: 'c', name: 'web_search' } }))
+      const result = await askWithTool()
+      expect(result.tool_calls?.map((c) => c.function.name)).toEqual(['web_search'])
+      expect(bodies).toHaveLength(2)
+    }
+  })
+
+  test('but only once', async () => {
+    const bodies = script(chunk('MALFORMED_FUNCTION_CALL'), chunk('MALFORMED_FUNCTION_CALL'))
+    await expect(askWithTool()).rejects.toThrow('stopped early (MALFORMED_FUNCTION_CALL)')
     expect(bodies).toHaveLength(2)
   })
 

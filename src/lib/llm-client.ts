@@ -146,15 +146,16 @@ export interface CompletionOptions {
    * The model's reasoning, so the UI has something to show for a long think. Each
    * call replaces the last.
    *
-   * Streamed by Qwen, and by the Anthropic backend when the profile opts into
-   * `anthropic_thinking`, and by the Gemini backend. On the OpenAI-compatible path
-   * with `stream: false` it fires once, after the response lands — whichever field the
-   * provider returned its reasoning in (see `reasoningFrom`), or a leading
-   * `<think>` block if that is where the model put it. Late is worth having: it
-   * is the difference between reading why the answer says what it says and taking
-   * it on faith. Nothing fires when the provider sent no reasoning at all, which
-   * includes every provider until the user turns thinking on for it — usually via
-   * `extra_body`, since how you do that is not in any spec.
+   * Streamed by Qwen, AI Studio and Gemini, by the Anthropic backend when the
+   * profile opts into `anthropic_thinking`, and by the OpenAI-compatible path.
+   * With `stream: false` that last one fires once, after the response lands —
+   * whichever field the provider returned its reasoning in (see `reasoningFrom`),
+   * or a leading `<think>` block if that is where the model put it. Late is worth
+   * having: it is the difference between reading why the answer says what it says
+   * and taking it on faith. Nothing fires when the provider sent no reasoning at
+   * all, which includes every OpenAI-compatible provider until the user turns
+   * thinking on for it — usually via `extra_body`, since how you do that is not in
+   * any spec.
    */
   onThinking?: (thinking: ThinkingSummary) => void
   /**
