@@ -11,6 +11,13 @@ import {
   type AnthropicStreamEvent,
 } from './anthropic-messages'
 import {
+  applyGeminiChunk,
+  buildGeminiBody,
+  newGeminiStreamState,
+  type GeminiBodyOptions,
+  type GeminiChunk,
+} from './gemini-generate'
+import {
   applyOpenAIChunk,
   finishOpenAIStream,
   newOpenAIStreamState,
@@ -240,6 +247,7 @@ export async function chatCompletion(
   if (config.backend === 'qwen-chat') return qwenCompletion(config, messages, options)
   if (config.backend === 'aistudio') return aistudioCompletion(config, messages, options)
   if (config.backend === 'anthropic') return anthropicCompletion(config, messages, options)
+  if (config.backend === 'gemini') return geminiCompletion(config, messages, options)
   return openAICompletion(config, messages, options)
 }
 
@@ -288,7 +296,7 @@ async function qwenCompletion(
   // about an image it was never shown — a confident description of nothing.
   if (messages.some((m) => m.images?.length)) {
     throw new Error(
-      'The Qwen backend has no way to send an image, so the model would describe nothing. Use an OpenAI-compatible or Anthropic profile with a vision model.',
+      'The Qwen backend has no way to send an image, so the model would describe nothing. Use an OpenAI-compatible, Anthropic or Gemini profile with a vision model.',
     )
   }
 
@@ -597,6 +605,79 @@ async function anthropicRequest(
   return { content: text, tool_calls }
 }
 
+async function geminiCompletion(
+  config: LLMConfig,
+  messages: ChatMessage[],
+  options: CompletionOptions,
+): Promise<string> {
+  const { content } = await geminiRequest(
+    config,
+    messages,
+    {
+      max_tokens: resolveMaxTokens(config, options.max_tokens),
+      temperature: options.temperature ?? config.temperature,
+      json: !options.prose,
+      jsonSchema: config.structured_output && !options.prose ? options.jsonSchema : undefined,
+    },
+    options.signal,
+    options.onThinking,
+  )
+  return content
+}
+
+/**
+ * Gemini path: POSTs `{base_url}/models/{model}:streamGenerateContent`. Always
+ * streams, for the reasons `anthropicRequest` does.
+ *
+ * The model goes into the path unencoded: a proxy may namespace it with a slash
+ * (`aicode/…`), and a pasted `models/…` prefix is dropped rather than doubled.
+ */
+async function geminiRequest(
+  config: LLMConfig,
+  messages: ChatMessage[],
+  bodyOptions: GeminiBodyOptions,
+  signal?: AbortSignal,
+  onThinking?: (thinking: ThinkingSummary) => void,
+): Promise<ChatCompletionWithToolsResult> {
+  const baseUrl = resolveEndpoint(config)
+  const model = config.model.trim().replace(/^models\//, '')
+  const headers: Record<string, string> = config.api_key ? { 'x-goog-api-key': config.api_key } : {}
+
+  const state = newGeminiStreamState()
+  await postSSE<GeminiChunk>(
+    `${baseUrl}/models/${model}:streamGenerateContent?alt=sse`,
+    {
+      headers: withCustomHeaders(headers, config.custom_headers),
+      body: buildGeminiBody(config, messages, { ...bodyOptions, thoughts: !!onThinking }),
+      timeoutMs: resolveTimeout(config),
+      signal,
+    },
+    (chunk) => {
+      if (chunk.error) {
+        throw new Error(`LLM API error (${chunk.error.status ?? 'stream'}): ${chunk.error.message ?? 'unknown'}`)
+      }
+      if (applyGeminiChunk(state, chunk) && onThinking) {
+        onThinking({ titles: [], thoughts: [state.thinking] })
+      }
+    },
+  )
+
+  const { finishReason, blockReason } = state
+  if (blockReason) throw new Error(`The model declined this request (${blockReason}).`)
+  const text = stripThinkBlock(state.content)
+  const tool_calls = state.tool_calls.length ? state.tool_calls : undefined
+  if (finishReason === 'MAX_TOKENS') {
+    throw new Error(truncatedMessage(bodyOptions.max_tokens, !!text || !!tool_calls))
+  }
+  // Anything else but STOP — a safety stop, a malformed call, a stream that
+  // just ended — leaves an answer that may parse and still be half of one.
+  if (finishReason !== 'STOP') {
+    throw new Error(`The model stopped early (${finishReason ?? 'no finish reason'}).`)
+  }
+  if (!text && !tool_calls) throw new Error('LLM returned an empty response')
+  return { content: text, tool_calls }
+}
+
 function resolveEndpoint(config: LLMConfig): string {
   const baseUrl = config.base_url.trim().replace(/\/+$/, '')
   if (!baseUrl) throw new Error('No base URL configured. Open Settings.')
@@ -857,8 +938,8 @@ export interface ToolCompletionOptions {
 
 /**
  * Tool-aware variant of chatCompletion. Returns the raw model message so the
- * caller (the agent loop) can inspect tool_calls. The 'openai' and 'anthropic'
- * backends both genuinely participate in tool-calling — Qwen is itself a
+ * caller (the agent loop) can inspect tool_calls. The 'openai', 'anthropic' and
+ * 'gemini' backends all genuinely participate in tool-calling — Qwen is itself a
  * delegated agent with its own server-side web search, so forwarding our tool
  * schemas to it would be meaningless; this short-circuits to a plain completion
  * instead.
@@ -928,6 +1009,22 @@ export async function chatCompletionWithTools(
       options.signal,
       options.onThinking,
       options.sessionId,
+    )
+  }
+  if (config.backend === 'gemini') {
+    return geminiRequest(
+      config,
+      messages,
+      {
+        max_tokens: resolveMaxTokens(config, options.max_tokens),
+        temperature: options.temperature ?? config.temperature,
+        jsonSchema:
+          options.tools.length === 0 && config.structured_output ? options.jsonSchema : undefined,
+        tools: options.tools,
+        tool_choice: options.tool_choice ?? 'auto',
+      },
+      options.signal,
+      options.onThinking,
     )
   }
   return toolCompletionRequest(config, messages, options)

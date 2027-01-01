@@ -41,7 +41,7 @@ happens only when the user asks for one, in a tab they are already signed into.
 | Styling | Tailwind CSS 4, custom design tokens |
 | Icons | Lucide React |
 | Storage | IndexedDB (`idb`) for records · `chrome.storage.local` for settings and the coach |
-| LLM | OpenAI-compatible HTTP (BYOK) · Anthropic `/v1/messages` (BYOK) · Qwen Chat (delegated agent via the user's `chat.qwen.ai` session) · Google AI Studio (direct `GenerateContent` fetch via the user's `aistudio.google.com` session + background BotGuard mint) |
+| LLM | OpenAI-compatible HTTP (BYOK) · Anthropic `/v1/messages` (BYOK) · Gemini `generateContent` (BYOK) · Qwen Chat (delegated agent via the user's `chat.qwen.ai` session) · Google AI Studio (direct `GenerateContent` fetch via the user's `aistudio.google.com` session + background BotGuard mint) |
 | Build | Vite (via WXT) |
 | Package Manager | Bun |
 

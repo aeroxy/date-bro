@@ -2,7 +2,7 @@
 
 Three engines, one shape: build messages → one LLM call → parse → validate → retry once → store.
 The two rebuild engines never deviate from that — no tool loop, no multi-stage pipeline. `suggestMove`
-is the one exception: on the keyed backends (`openai`, `anthropic`) it can run a bounded tool-calling
+is the one exception: on the keyed backends (`openai`, `anthropic`, `gemini`) it can run a bounded tool-calling
 loop (web search + read page) before producing its answer — see [lib.md](lib.md#agentts--tools) for
 the mechanics.
 

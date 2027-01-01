@@ -41,7 +41,7 @@ async function context() {
     getSettings(),
     getMind(),
   ])
-  const keyed = config.backend === 'openai' || config.backend === 'anthropic'
+  const keyed = ['openai', 'anthropic', 'gemini'].includes(config.backend)
   if (keyed && (!config.base_url.trim() || !config.model.trim())) {
     throw new Error('Set a base URL and model in Settings, or switch to the Qwen or AI Studio backend.')
   }
@@ -55,7 +55,7 @@ async function context() {
  * AI Studio defaults to Google Search grounding (`aistudioResearch: 'search'`),
  * and in `'tools'` mode receives `web_search` + `read_page` with `SUGGESTION_SCHEMA`
  * (no `provide_verdict` needed because AI Studio supports function calling alongside
- * structured output). The keyed backends ('openai', 'anthropic') get `web_search` +
+ * structured output). The keyed backends ('openai', 'anthropic', 'gemini') get `web_search` +
  * `read_page` plus the `provide_verdict` channel unless `tools_enabled === false`.
  */
 function resolveSuggestionOutput(config: LLMConfig): {

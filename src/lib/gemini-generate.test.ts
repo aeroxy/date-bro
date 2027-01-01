@@ -1,0 +1,114 @@
+// See the note at the top of `coach/profile.test.ts` about the reference below.
+/// <reference types="bun" />
+import { describe, expect, test } from 'bun:test'
+
+import {
+  applyGeminiChunk,
+  buildGeminiBody,
+  newGeminiStreamState,
+  toGeminiContents,
+} from './gemini-generate'
+import type { ChatMessage } from './llm-client'
+import type { ToolCall } from './tools/types'
+import type { LLMConfig } from '@/types/settings'
+
+const config: LLMConfig = { backend: 'gemini', base_url: 'https://example.invalid/v1beta', model: 'm' }
+
+const call = (id: string, name: string, thoughtSignature?: string): ToolCall => ({
+  id,
+  type: 'function',
+  function: { name, arguments: '{"q":"x"}' },
+  ...(thoughtSignature ? { thoughtSignature } : {}),
+})
+
+describe('toGeminiContents', () => {
+  test('hoists system, names tool results, and merges a parallel round into one turn', () => {
+    const messages: ChatMessage[] = [
+      { role: 'system', content: 'rules' },
+      { role: 'user', content: 'hi', images: [{ mediaType: 'image/png', data: 'AA==' }] },
+      { role: 'assistant', content: '', tool_calls: [call('a', 'web_search', 'sig'), call('b', 'read_page')] },
+      { role: 'tool', tool_call_id: 'a', content: 'found' },
+      { role: 'tool', tool_call_id: 'b', content: '' },
+    ]
+    const { system, contents } = toGeminiContents(messages)
+    expect(system).toBe('rules')
+    expect(contents).toEqual([
+      { role: 'user', parts: [{ inlineData: { mimeType: 'image/png', data: 'AA==' } }, { text: 'hi' }] },
+      {
+        role: 'model',
+        parts: [
+          { functionCall: { id: 'a', name: 'web_search', args: { q: 'x' } }, thoughtSignature: 'sig' },
+          { functionCall: { id: 'b', name: 'read_page', args: { q: 'x' } } },
+        ],
+      },
+      {
+        role: 'user',
+        parts: [
+          { functionResponse: { id: 'a', name: 'web_search', response: { result: 'found' } } },
+          { functionResponse: { id: 'b', name: 'read_page', response: { result: '(no output)' } } },
+        ],
+      },
+    ])
+  })
+
+  // The agent loop keeps only the verdict call of a parallel round.
+  test('stands in for the signature when the first call of a turn has none', () => {
+    const { contents } = toGeminiContents([
+      { role: 'assistant', content: '', tool_calls: [call('b', 'provide_verdict')] },
+    ])
+    expect(contents[0]!.parts[0]!.thoughtSignature).toBe('skip_thought_signature_validator')
+  })
+})
+
+describe('buildGeminiBody', () => {
+  const messages: ChatMessage[] = [{ role: 'user', content: 'hi' }]
+
+  test('a schema implies a JSON reply', () => {
+    const body = buildGeminiBody(config, messages, {
+      max_tokens: 10,
+      jsonSchema: { name: 's', schema: { type: 'object' } },
+    })
+    expect(body.generationConfig).toEqual({
+      maxOutputTokens: 10,
+      responseMimeType: 'application/json',
+      responseJsonSchema: { type: 'object' },
+    })
+  })
+
+  test('the extra body merges into generationConfig but cannot replace the turns', () => {
+    const body = buildGeminiBody(
+      {
+        ...config,
+        extra_body: '{"contents": [], "generationConfig": {"thinkingConfig": {"thinkingLevel": "xhigh"}}}',
+      },
+      messages,
+      { max_tokens: 10, thoughts: true },
+    )
+    expect(body.contents).toHaveLength(1)
+    expect(body.generationConfig).toEqual({
+      maxOutputTokens: 10,
+      thinkingConfig: { includeThoughts: true, thinkingLevel: 'xhigh' },
+    })
+  })
+})
+
+describe('applyGeminiChunk', () => {
+  test('keeps thoughts out of the answer and the signature on its call', () => {
+    const state = newGeminiStreamState()
+    const parts = (...p: object[]) => ({ candidates: [{ content: { parts: p } }] })
+    expect(applyGeminiChunk(state, parts({ text: 'hmm', thought: true }))).toBe(true)
+    expect(applyGeminiChunk(state, parts({ text: '{"a":' }))).toBe(false)
+    applyGeminiChunk(state, parts({ text: '1}' }))
+    applyGeminiChunk(
+      state,
+      parts({ functionCall: { id: 'c1', name: 'web_search', args: { q: 'x' } }, thoughtSignature: 'sig' }),
+    )
+    applyGeminiChunk(state, { candidates: [{ finishReason: 'STOP' }] })
+    expect(state).toEqual({
+      content: '{"a":1}',
+      thinking: 'hmm',
+      tool_calls: [call('c1', 'web_search', 'sig')],
+      finishReason: 'STOP',
+    })
+  })
+})

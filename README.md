@@ -46,7 +46,7 @@ what you read is what the model is told.
 
 ## Models
 
-Four backends, all zero-install:
+Five backends, all zero-install:
 
 - **Qwen** (default) — runs on your logged-in [chat.qwen.ai](https://chat.qwen.ai) browser session.
   No API key, no cost. Log in there first and keep a tab open the first time.
@@ -57,6 +57,9 @@ Four backends, all zero-install:
 - **Bring your own key, Anthropic** — any `/v1/messages` endpoint: the Anthropic API itself, a
   gateway, or a local proxy. Same deal — base URL plus model name. Streams, so "Show reasoning" can
   put Claude's thinking on screen while you wait.
+- **Bring your own key, Gemini** — any `generateContent` endpoint: the Gemini API itself, a gateway,
+  or a local proxy. Base URL (with the `/v1beta`) plus model name. Streams, and shows Gemini's thought
+  summaries while you wait.
 
 Chrome's built-in Gemini Nano is deliberately absent — it's far too small to hold a transcript plus
 a knowledge base and return structured judgement.
@@ -73,7 +76,7 @@ describes a photo** under the box, or **A description of a photo** when you edit
 filed the same way, and it's the way in when your main profile is Qwen. Which profile
 reads photos is a separate choice in Settings ("Photo reader"), because the model that writes the
 coach's answers isn't always one that can see: **Qwen can't read images**, so if it's your main
-profile, add a second profile with a vision-capable model (OpenAI, Anthropic, or Google AI Studio) and pick that.
+profile, add a second profile with a vision-capable model (OpenAI, Anthropic, Gemini, or Google AI Studio) and pick that.
 
 ## Privacy
 

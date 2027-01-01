@@ -2,9 +2,11 @@ import type { AIStudioThinkingLevel } from '@/lib/aistudio/wire'
 import type { QwenModel } from '@/lib/qwen/qwen-service'
 
 /**
- * Four backends, all zero-install:
+ * Five backends, all zero-install:
  *   'openai'    — bring your own key, any OpenAI-compatible endpoint
  *   'anthropic' — bring your own key, any Anthropic `/v1/messages` endpoint
+ *                 (the API itself, a gateway, or a local proxy)
+ *   'gemini'    — bring your own key, any Gemini `generateContent` endpoint
  *                 (the API itself, a gateway, or a local proxy)
  *   'qwen-chat' — borrows the user's live chat.qwen.ai browser session, no key
  *   'aistudio'  — borrows the user's live aistudio.google.com session via direct
@@ -13,7 +15,7 @@ import type { QwenModel } from '@/lib/qwen/qwen-service'
  * (Chrome's built-in Gemini Nano is deliberately absent — it's far too small
  * to hold a transcript plus a knowledge base and return structured judgement.)
  */
-export type LLMBackend = 'openai' | 'anthropic' | 'qwen-chat' | 'aistudio'
+export type LLMBackend = 'openai' | 'anthropic' | 'gemini' | 'qwen-chat' | 'aistudio'
 
 export interface LLMConfig {
   backend: LLMBackend
@@ -30,17 +32,17 @@ export interface LLMConfig {
    * code that would then be wrong within a month — `{"reasoning":{"effort":
    * "high"}}` on OpenRouter, `{"chat_template_kwargs":{"enable_thinking":true}}`
    * on vLLM, `{"enable_thinking":true}` on some Qwen-compatible servers. Applies
-   * to the 'openai' and 'anthropic' paths, both of which build a JSON body we
-   * control; the Qwen backend has no body of its own to merge into.
+   * to the 'openai', 'anthropic' and 'gemini' paths, which all build a JSON body
+   * we control; the Qwen backend has no body of its own to merge into.
    *
-   * `model`, `messages` and `stream` are dropped from it — those *are* the
+   * `model`, `messages`, `contents` and `stream` are dropped from it — those *are* the
    * request, and overriding them makes the call something other than the one the
    * caller asked for, which fails as a wrong answer rather than as an error.
    */
   extra_body?: string
   /** Strict server-side JSON: `response_format.json_schema` on the 'openai'
-   * backend, `output_config.format` on 'anthropic'. Needs a provider (and, on
-   * Anthropic, a model) that supports it. */
+   * backend, `output_config.format` on 'anthropic', `responseJsonSchema` on
+   * 'gemini'. Needs a provider (and, on Anthropic, a model) that supports it. */
   structured_output?: boolean
   /** Default true. Some local LLM servers (small models, llama.cpp, older
    * Ollama) don't support the function-calling protocol and will error or
