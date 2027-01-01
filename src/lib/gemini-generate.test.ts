@@ -14,8 +14,10 @@ import type { LLMConfig } from '@/types/settings'
 
 const config: LLMConfig = { backend: 'gemini', base_url: 'https://example.invalid/v1beta', model: 'm' }
 
-const call = (id: string, name: string, thoughtSignature?: string): ToolCall => ({
-  id,
+/** A call Gemini named `providerId`, under an id of our own. */
+const call = (providerId: string, name: string, thoughtSignature?: string): ToolCall => ({
+  id: `ours-${providerId}`,
+  providerId,
   type: 'function',
   function: { name, arguments: '{"q":"x"}' },
   ...(thoughtSignature ? { thoughtSignature } : {}),
@@ -27,8 +29,8 @@ describe('toGeminiContents', () => {
       { role: 'system', content: 'rules' },
       { role: 'user', content: 'hi', images: [{ mediaType: 'image/png', data: 'AA==' }] },
       { role: 'assistant', content: '', tool_calls: [call('a', 'web_search', 'sig'), call('b', 'read_page')] },
-      { role: 'tool', tool_call_id: 'a', content: 'found' },
-      { role: 'tool', tool_call_id: 'b', content: '' },
+      { role: 'tool', tool_call_id: 'ours-a', content: 'found' },
+      { role: 'tool', tool_call_id: 'ours-b', content: '' },
     ]
     const { system, contents } = toGeminiContents(messages)
     expect(system).toBe('rules')
@@ -57,15 +59,6 @@ describe('toGeminiContents', () => {
       { role: 'assistant', content: '', tool_calls: [call('b', 'provide_verdict')] },
     ])
     expect(contents[0]!.parts[0]!.thoughtSignature).toBe('skip_thought_signature_validator')
-  })
-
-  test('leaves out an empty call id', () => {
-    const { contents } = toGeminiContents([
-      { role: 'assistant', content: '', tool_calls: [call('', 'web_search', 'sig')] },
-      { role: 'tool', content: 'found' },
-    ])
-    expect(contents[0]!.parts[0]!.functionCall).toEqual({ name: 'web_search', args: { q: 'x' } })
-    expect(contents[1]!.parts[0]!.functionResponse).toEqual({ name: 'web_search', response: { result: 'found' } })
   })
 })
 
@@ -116,7 +109,7 @@ describe('applyGeminiChunk', () => {
     expect(state).toEqual({
       content: '{"a":1}',
       thinking: 'hmm',
-      tool_calls: [call('c1', 'web_search', 'sig')],
+      tool_calls: [{ ...call('c1', 'web_search', 'sig'), id: expect.any(String) }],
       finishReason: 'STOP',
     })
   })
@@ -149,23 +142,25 @@ describe('tool requests and odd replies', () => {
     expect(state.blockReason).toBeUndefined()
   })
 
-  // Parallel calls with no id of their own must not share one, and ours stay here.
-  test('a made-up call id matches the result but is not sent back', () => {
+  // A gateway may leave ids out, send them empty, or repeat one.
+  test('results match by our own ids, and only an id Gemini gave goes back', () => {
+    const ids = [undefined, '', 'same', 'same', 'local-1']
     const state = newGeminiStreamState()
     applyGeminiChunk(state, {
-      candidates: [{ content: { parts: [{ functionCall: { id: '', name: 'a' } }, { functionCall: { id: '', name: 'b' } }] } }],
+      candidates: [{ content: { parts: ids.map((id, i) => ({ functionCall: { id, name: `f${i}` } })) } }],
     })
-    const [first, second] = state.tool_calls
-    expect(first!.id).not.toBe(second!.id)
     const { contents } = toGeminiContents([
       { role: 'assistant', content: '', tool_calls: state.tool_calls },
-      { role: 'tool', tool_call_id: first!.id, content: '1' },
-      { role: 'tool', tool_call_id: second!.id, content: '2' },
+      ...state.tool_calls.map((c, i) => ({ role: 'tool' as const, tool_call_id: c.id, content: `r${i}` })),
     ])
-    expect(contents[0]!.parts[0]!.functionCall).toEqual({ name: 'a', args: {} })
-    expect(contents[1]!.parts).toEqual([
-      { functionResponse: { name: 'a', response: { result: '1' } } },
-      { functionResponse: { name: 'b', response: { result: '2' } } },
-    ])
+    // As it travels: an undefined `id` is not on the wire, an empty one would be.
+    const [model, user] = JSON.parse(JSON.stringify(contents))
+    const sent = ids.map((id) => (id ? { id } : {}))
+    expect(model.parts.map((p: any) => p.functionCall)).toEqual(
+      sent.map((id, i) => ({ ...id, name: `f${i}`, args: {} })),
+    )
+    expect(user.parts.map((p: any) => p.functionResponse)).toEqual(
+      sent.map((id, i) => ({ ...id, name: `f${i}`, response: { result: `r${i}` } })),
+    )
   })
 })

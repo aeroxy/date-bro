@@ -31,6 +31,8 @@ export interface ToolCallFunction {
 
 export interface ToolCall {
   id: string
+  /** The id Gemini gave the call, when it gave one: sent back with it, while `id` is ours to match by. */
+  providerId?: string
   type: 'function'
   function: ToolCallFunction
   /** Opaque Gemini/AI Studio thought signature (`part[14]`), replayed on the continuation turn. */
