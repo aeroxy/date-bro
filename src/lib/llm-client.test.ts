@@ -195,3 +195,46 @@ describe('pictures', () => {
     expect(seen).toHaveLength(0)
   })
 })
+
+describe('the gemini backend', () => {
+  const realFetch = globalThis.fetch
+  afterEach(() => {
+    globalThis.fetch = realFetch
+  })
+
+  const config: LLMConfig = {
+    backend: 'gemini',
+    base_url: 'https://example.invalid/v1beta/',
+    model: 'models/aicode/some-model',
+    api_key: 'k',
+  }
+  const ask = () => chatCompletion(config, [{ role: 'user', content: 'hi' }])
+
+  const reply = (finishReason?: string, text = '{"a":1}') => {
+    const seen: { url: string; init: RequestInit }[] = []
+    globalThis.fetch = (async (url: string, init: RequestInit) => {
+      seen.push({ url, init })
+      const chunk = { candidates: [{ content: { parts: [{ text }] }, finishReason }] }
+      return new Response(`data: ${JSON.stringify(chunk)}\r\n\r\n`)
+    }) as unknown as typeof fetch
+    return seen
+  }
+
+  test('streams from the model path with the key in its header', async () => {
+    const seen = reply('STOP')
+    expect(await ask()).toBe('{"a":1}')
+    expect(seen[0]!.url).toBe(
+      'https://example.invalid/v1beta/models/aicode/some-model:streamGenerateContent?alt=sse',
+    )
+    expect((seen[0]!.init.headers as Record<string, string>)['x-goog-api-key']).toBe('k')
+  })
+
+  test('refuses half an answer', async () => {
+    reply('MAX_TOKENS')
+    await expect(ask()).rejects.toThrow('cut off at max_tokens')
+    reply('SAFETY')
+    await expect(ask()).rejects.toThrow('stopped early (SAFETY)')
+    reply(undefined)
+    await expect(ask()).rejects.toThrow('stopped early (no finish reason)')
+  })
+})

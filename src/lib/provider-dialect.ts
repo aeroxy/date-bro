@@ -37,7 +37,7 @@ export function mergeJSON(
  * Theirs wins, deliberately: the field exists because the provider needs
  * something we don't know to send, and a setting that loses to our defaults
  * couldn't fix a default that is wrong for their provider. The exception is the
- * three fields that *are* the request — send those from here and the call is not
+ * fields that *are* the request (`contents` is Gemini's `messages`) — send those from here and the call is not
  * the call the caller asked for, which fails as a silent wrong answer rather than
  * as an error. `model` is settable in Settings, `messages` is the whole prompt,
  * `stream` decides how the response is read.
@@ -47,7 +47,7 @@ export function mergeJSON(
  * every call until it's noticed. Settings shows the parse error while it's being
  * typed, which is where a typo is cheap to see.
  */
-const RESERVED = ['model', 'messages', 'stream']
+const RESERVED = ['model', 'messages', 'stream', 'contents']
 
 export function withExtraBody(
   body: Record<string, unknown>,

@@ -241,7 +241,7 @@ function toolInput(call: ToolCall): Record<string, unknown> {
  * "requires a non-empty query" error goes back to the model as something it can
  * act on. Dropping the block would strand the tool_use with no result.
  */
-function asObject(json: string): Record<string, unknown> {
+export function asObject(json: string): Record<string, unknown> {
   if (!json.trim()) return {}
   try {
     const parsed = JSON.parse(json) as unknown

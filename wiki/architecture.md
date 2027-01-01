@@ -46,6 +46,7 @@ app.html (extension page — full chrome.* access, no lifetime limit)
           └─ lib/llm-client.completeJSON
                 ├─ backend 'openai'    ─► fetch → {base_url}/chat/completions
                 ├─ backend 'anthropic' ─► fetch SSE → {base_url}/messages
+                ├─ backend 'gemini'    ─► fetch SSE → {base_url}/models/{model}:streamGenerateContent
                 ├─ backend 'aistudio'  ─► lib/aistudio/bridge (app page)
                 │                           ├─ background aistudio.google.com tab (MAIN world: Waa/Create + botguard.a mint)
                 │                           └─ streaming fetch → alkalimakersuite-pa/GenerateContent (SAPISIDHASH + DNR Origin/Referer)
@@ -69,6 +70,7 @@ paste / upload ─► lib/image.prepareImage   (≤2576px, always JPEG; a scroll
                           └─ llm-client.chatCompletion(…, { prose: true })
                                 ├─ 'openai'    ─► image_url parts, data: URLs
                                 ├─ 'anthropic' ─► base64 image blocks
+                                ├─ 'gemini'    ─► inlineData parts
                                 ├─ 'aistudio'  ─► inline image parts (`part[2] = [mediaType, base64]`)
                                 └─ 'qwen-chat' ─► throws: the bridge carries text only
                     └─► the description lands in the composer's box, for the user to check

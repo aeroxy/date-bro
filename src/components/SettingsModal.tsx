@@ -25,7 +25,7 @@ import { Spinner } from './ui/Spinner'
 
 type Preset = { label: string; base_url: string; model: string }
 
-const PRESETS: Record<'openai' | 'anthropic', Preset[]> = {
+const PRESETS: Record<'openai' | 'anthropic' | 'gemini', Preset[]> = {
   openai: [
     { label: 'OpenAI', base_url: 'https://api.openai.com/v1', model: 'gpt-5.1' },
     { label: 'OpenRouter', base_url: 'https://openrouter.ai/api/v1', model: 'anthropic/claude-opus-5' },
@@ -37,6 +37,41 @@ const PRESETS: Record<'openai' | 'anthropic', Preset[]> = {
   anthropic: [
     { label: 'Anthropic', base_url: 'https://api.anthropic.com/v1', model: 'claude-opus-5' },
   ],
+  gemini: [
+    {
+      label: 'Gemini API',
+      base_url: 'https://generativelanguage.googleapis.com/v1beta',
+      model: 'gemini-3.8-flash',
+    },
+  ],
+}
+
+/** What differs between the bring-your-own-key forms. */
+const KEYED_FORM = {
+  openai: {
+    base_url: 'https://api.openai.com/v1',
+    model: 'gpt-5.1',
+    key: 'sk-…',
+    keyHint: 'kept in this browser and any sync folder you link',
+    urlHint: undefined,
+    extraBody: '{"reasoning": {"effort": "high"}}',
+  },
+  anthropic: {
+    base_url: 'https://api.anthropic.com/v1',
+    model: 'claude-opus-5',
+    key: 'sk-ant-…',
+    keyHint: 'sent as x-api-key — kept in this browser and any sync folder you link',
+    urlHint: 'requests go to {base URL}/messages',
+    extraBody: '{"reasoning": {"effort": "high"}}',
+  },
+  gemini: {
+    base_url: 'https://generativelanguage.googleapis.com/v1beta',
+    model: 'gemini-3.8-flash',
+    key: 'AIza…',
+    keyHint: 'sent as x-goog-api-key — kept in this browser and any sync folder you link',
+    urlHint: 'requests go to {base URL}/models/{model}',
+    extraBody: '{"generationConfig": {"thinkingConfig": {"thinkingLevel": "high"}}}',
+  },
 }
 
 /** Mirrors what `withCustomHeaders` will accept, so the warning can't disagree. */
@@ -183,6 +218,7 @@ export function SettingsModal({
 
   const current = profiles.find((p) => p.id === activeId)
   const isAnthropic = current?.config.backend === 'anthropic'
+  const keyed = isAnthropic ? 'anthropic' : current?.config.backend === 'gemini' ? 'gemini' : 'openai'
   const isAIStudio = current?.config.backend === 'aistudio'
   const aistudioAuthUser = current?.config.aistudioAuthUser ?? 0
   const headersError = headersProblem(current?.config.custom_headers)
@@ -459,6 +495,7 @@ export function SettingsModal({
                   { value: 'aistudio', label: 'Google AI Studio — free, uses your browser session' },
                   { value: 'openai', label: 'Bring your own key (OpenAI-compatible)' },
                   { value: 'anthropic', label: 'Bring your own key (Anthropic /v1/messages)' },
+                  { value: 'gemini', label: 'Bring your own key (Gemini generateContent)' },
                 ]}
               />
             </Field>
@@ -632,7 +669,7 @@ export function SettingsModal({
           ) : (
             <div className="space-y-3 rounded-lg border border-border bg-surface-sunken p-4">
               <div className="flex flex-wrap gap-1.5">
-                {PRESETS[isAnthropic ? 'anthropic' : 'openai'].map((preset) => (
+                {PRESETS[keyed].map((preset) => (
                   <button
                     key={preset.label}
                     onClick={() => patch({ base_url: preset.base_url, model: preset.model })}
@@ -645,37 +682,31 @@ export function SettingsModal({
               <div className="grid grid-cols-2 gap-3">
                 <Field
                   label="Base URL"
-                  hint={isAnthropic ? 'requests go to {base URL}/messages' : undefined}
+                  hint={KEYED_FORM[keyed].urlHint}
                 >
                   <Input
                     value={current.config.base_url}
                     onChange={(e) => patch({ base_url: e.target.value })}
-                    placeholder={
-                      isAnthropic ? 'https://api.anthropic.com/v1' : 'https://api.openai.com/v1'
-                    }
+                    placeholder={KEYED_FORM[keyed].base_url}
                   />
                 </Field>
                 <Field label="Model">
                   <Input
                     value={current.config.model}
                     onChange={(e) => patch({ model: e.target.value })}
-                    placeholder={isAnthropic ? 'claude-opus-5' : 'gpt-5.1'}
+                    placeholder={KEYED_FORM[keyed].model}
                   />
                 </Field>
               </div>
               <Field
                 label="API key"
-                hint={
-                  isAnthropic
-                    ? 'sent as x-api-key — kept in this browser and any sync folder you link'
-                    : 'kept in this browser and any sync folder you link'
-                }
+                hint={KEYED_FORM[keyed].keyHint}
               >
                 <Input
                   type="password"
                   value={current.config.api_key ?? ''}
                   onChange={(e) => patch({ api_key: e.target.value })}
-                  placeholder={isAnthropic ? 'sk-ant-…' : 'sk-…'}
+                  placeholder={KEYED_FORM[keyed].key}
                 />
               </Field>
               {/* The client drops headers it can't parse rather than blocking
@@ -699,18 +730,27 @@ export function SettingsModal({
                 <Input
                   value={current.config.extra_body ?? ''}
                   onChange={(e) => patch({ extra_body: e.target.value })}
-                  placeholder='{"reasoning": {"effort": "high"}}'
+                  placeholder={KEYED_FORM[keyed].extraBody}
                 />
                 {extraBodyError ? (
                   <p className="mt-1 text-[11.5px] leading-snug text-no">{extraBodyError}</p>
                 ) : (
                   <p className="mt-1 text-[11.5px] leading-snug text-fg-3">
-                    Merged into every request from this profile. Mostly for turning thinking on, which
-                    each provider does its own way:{' '}
-                    <code>{'{"reasoning":{"effort":"high"}}'}</code> on OpenRouter,{' '}
-                    <code>{'{"chat_template_kwargs":{"enable_thinking":true}}'}</code> on vLLM. Once
-                    the provider returns reasoning, it shows in the waiting panel — after the answer
-                    lands rather than during, since this path isn't streamed.
+                    Merged into every request from this profile.{' '}
+                    {keyed === 'gemini' ? (
+                      <>
+                        Mostly for <code>thinkingLevel</code>; thought summaries show in the waiting
+                        panel without it.
+                      </>
+                    ) : (
+                      <>
+                        Mostly for turning thinking on, which each provider does its own way:{' '}
+                        <code>{'{"reasoning":{"effort":"high"}}'}</code> on OpenRouter,{' '}
+                        <code>{'{"chat_template_kwargs":{"enable_thinking":true}}'}</code> on vLLM.
+                        Once the provider returns reasoning, it shows in the waiting panel — after
+                        the answer lands rather than during, since this path isn't streamed.
+                      </>
+                    )}
                   </p>
                 )}
               </Field>
@@ -734,7 +774,7 @@ export function SettingsModal({
                   models, llama.cpp, older Ollama).
                 </span>
               </label>
-              {isAnthropic ? null : (
+              {keyed !== 'openai' ? null : (
                 <label className="flex cursor-pointer items-start gap-2.5">
                   <input
                     type="checkbox"
@@ -750,7 +790,7 @@ export function SettingsModal({
                     model that thinks for five is fine, and it puts the model's reasoning in the
                     waiting panel while it's still thinking instead of after. Turn off for a server or
                     proxy that doesn't support streaming, or that breaks it alongside strict structured
-                    output. The Anthropic backend always streams.
+                    output. The Anthropic and Gemini backends always stream.
                   </span>
                 </label>
               )}
@@ -764,7 +804,7 @@ export function SettingsModal({
                 <span className="text-[12.5px] leading-relaxed text-fg-2">
                   <span className="font-semibold text-fg">Strict structured output</span> — the
                   provider enforces the response shape server-side. Removes almost all retries, but
-                  only some providers support it (OpenAI, Groq, Together, Fireworks, vLLM; on
+                  only some providers support it (OpenAI, Gemini, Groq, Together, Fireworks, vLLM; on
                   Anthropic, Opus 5 / Sonnet 5 / Opus 4.8 / Haiku 4.5 and newer). Leave off if you
                   see schema errors.
                 </span>

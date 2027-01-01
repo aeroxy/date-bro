@@ -2,7 +2,7 @@
 
 ## `llm-client.ts`
 
-Four backends behind one `chatCompletion`.
+Five backends behind one `chatCompletion`.
 
 | Export | Purpose |
 |---|---|
@@ -73,7 +73,7 @@ literal `\ud83d`, which a strict parser (serde_json — the Anthropic API, and a
 it) rejects outright, so one invisible character 400s the whole request. Those halves come from text
 clipped by UTF-16 unit instead of code point; `clip` in `import/render.ts` is where that stopped being
 produced, and this is what heals logs imported before it. It runs on the value, never on the serialized
-JSON, where the escape we want gone is indistinguishable from the six characters a user typed. All four backends go through it: `postJSON` and `postSSE` serialize once outside their retry loop, `aistudioCompletion` scrubs turns before handing them to `aistudio/bridge.ts`, and `qwenCompletion` scrubs separately because its payload crosses to the background worker by structured clone — which carries a lone surrogate through intact — and is serialized there.
+JSON, where the escape we want gone is indistinguishable from the six characters a user typed. All five backends go through it: `postJSON` and `postSSE` serialize once outside their retry loop, `aistudioCompletion` scrubs turns before handing them to `aistudio/bridge.ts`, and `qwenCompletion` scrubs separately because its payload crosses to the background worker by structured clone — which carries a lone surrogate through intact — and is serialized there.
 
 **OpenAI path.** POSTs `{base_url}/chat/completions` with `Authorization: Bearer`. `response_format`
 is `json_schema` when the user enabled structured output and a schema was passed, `json_object`
@@ -114,10 +114,10 @@ the request half is handed to the user and the response half tries every shape a
 we built, **the user's values winning** — a setting that lost to our defaults could not fix a default
 that is wrong for their provider. `mergeJSON` is deep: nested objects merge, arrays and scalars
 replace, since a field that *is* a list (`stop`, `tools`) always means the whole list. `model`,
-`messages` and `stream` are stripped: those *are* the request, and overriding one makes the call a
+`messages`, `contents` and `stream` are stripped: those *are* the request, and overriding one makes the call a
 different call, which fails as a silently wrong answer rather than an error. Malformed JSON is ignored
 rather than thrown — the same bargain `withCustomHeaders` strikes, with Settings showing the parse
-error while it is being typed. It applies to both the OpenAI and Anthropic bodies (`buildAnthropicBody`
+error while it is being typed. It applies to the OpenAI, Anthropic and Gemini bodies (`buildAnthropicBody`
 merges last, so it can override even `thinking` on a proxy that spells it differently); the Qwen
 backend has no body of its own to merge into.
 
@@ -160,6 +160,14 @@ proxies that don't know the field reject it with a 400. Left unset, Opus 5 still
 its default — it just doesn't hand back a summary. The flag is also ignored when no `onThinking`
 callback was passed, so nothing pays for a summary no one reads.
 
+**Gemini path.** POSTs `{base_url}/models/{model}:streamGenerateContent?alt=sse` with
+`x-goog-api-key`. The model goes into the path unencoded, so a proxy's `provider/model` name works.
+Always streamed, like Anthropic. A reply is accepted only on `finishReason: 'STOP'`: `MAX_TOKENS`,
+a safety stop, a malformed function call or a stream that just ended all throw, since any of them can
+leave JSON that parses and is half an answer. Thought summaries are asked for whenever someone is
+listening; unlike Anthropic's there is no opt-in, because asking doesn't change how much the model
+thinks. Thinking depth goes in `extra_body` (`generationConfig.thinkingConfig.thinkingLevel`).
+
 **Truncation.** `finish_reason: 'length'` with no content throws an actionable error naming the
 max-tokens setting, rather than returning `''` and tripping a JSON parse error downstream. Reasoning
 models spend the budget on reasoning first, so this is the common failure on a low limit.
@@ -173,11 +181,25 @@ accumulates and resolves once. What *is* streamed is the reasoning: `options.onT
 `chrome.runtime.onMessage` listener for `QWEN_CHAT_THINKING` broadcasts carrying the same
 `requestId`, since `sendResponse` only fires at the end.
 
-**`onThinking` is shared with the Anthropic and AI Studio backends** — one `ThinkingSummary` (`types/coach.ts`), same replace-state contract, so `App.tsx`'s `Thinking` panel doesn't care which backend is running. Qwen and AI Studio fill `titles` and `thoughts`; Anthropic summarises without headings, so it sends one thought and no titles, and the panel's step list falls through to tool activity. On the OpenAI backend it never fires.
+**`onThinking` is shared with the Anthropic, Gemini and AI Studio backends** — one `ThinkingSummary` (`types/coach.ts`), same replace-state contract, so `App.tsx`'s `Thinking` panel doesn't care which backend is running. Qwen and AI Studio fill `titles` and `thoughts`; Anthropic and Gemini send one thought and no titles, and the panel's step list falls through to tool activity. On the OpenAI backend it never fires.
 
 There is no request queue: calls run concurrently when triggered for different people.
 
 **AI Studio path.** `aistudioCompletion` and `chatCompletionWithTools` forward turns (including inline images, assistant `tool_calls` with `thoughtSignature`, and merged `tool` results) to `aistudio/bridge.ts` (see [`aistudio/`](#aistudio) below) from the app page, passing `jsonSchema` when the profile has `structured_output` on and the call isn't `prose`. When `aistudioResearch` is `'tools'`, AI Studio participates directly in `lib/agent.ts` with `web_search` and `read_page` alongside structured output (no `provide_verdict` needed); in `'search'` / `'off'` modes, `chatCompletionWithTools` still refuses a non-empty tool list loudly.
+
+## `gemini-generate.ts`
+
+The Gemini counterpart of `anthropic-messages.ts`: pure translation into `contents` and out of the
+stream. System turns become `systemInstruction`; a `tool` turn becomes a `functionResponse`, named by
+looking its call id up in the assistant turn before it; a round of parallel results is one user turn.
+
+**Thought signatures.** Gemini 3 signs the first function call of a turn and wants it back. The
+signature travels on `ToolCall.thoughtSignature`, as it does for AI Studio. When the first call of a
+replayed turn has none — the agent keeps only the verdict call of a parallel round — it is sent as
+`skip_thought_signature_validator`.
+
+Tool parameters and strict output go in `parametersJsonSchema` and `responseJsonSchema`, which take
+the schemas as written. JSON mode (`responseMimeType`) goes with plain calls, never with tools.
 
 ## `anthropic-messages.ts`
 
@@ -400,8 +422,8 @@ Tested with the panel absent when each slow step finishes: unbinding does not ab
 
 Only `suggestMove` uses this — the two rebuild engines are pure transcript analysis and deliberately
 never get tools (see [coach.md](coach.md) for why). `runAgent` drives an OpenAI-shaped tool-calling
-loop on **both** keyed backends — Anthropic participates for real, with `anthropic-messages.ts`
-translating the tool calls and results in each direction, which is the whole reason the loop is
+loop on **all three** keyed backends — Anthropic and Gemini participate for real, with
+`anthropic-messages.ts` and `gemini-generate.ts` translating the tool calls and results in each direction, which is the whole reason the loop is
 written against one shape: model → tool calls → append results → loop, capped at
 `MAX_AGENT_ITERATIONS` (10), with research tools stripped after `MAX_TOOL_ROUNDS` (5) so the model is
 forced to answer instead of researching forever. `runAgentWithValidation<T>` wraps it with the same
