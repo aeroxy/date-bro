@@ -16,6 +16,10 @@ import type { LLMConfig } from '@/types/settings'
  */
 const SKIP_SIGNATURE = 'skip_thought_signature_validator'
 
+/** Marks a call id the reply didn't carry: ours to match results by, not to send back. */
+const LOCAL_ID = 'local-'
+const wireId = (id: string) => (id.startsWith(LOCAL_ID) ? {} : { id })
+
 interface Part {
   text?: string
   thought?: boolean
@@ -59,7 +63,7 @@ export function toGeminiContents(messages: ChatMessage[]): {
       append('user', [
         {
           functionResponse: {
-            id,
+            ...wireId(id),
             name: names.get(id) ?? '',
             response: { result: message.content || '(no output)' },
           },
@@ -76,7 +80,7 @@ export function toGeminiContents(messages: ChatMessage[]): {
       names.set(call.id, call.function.name)
       const signature = call.thoughtSignature ?? (i === 0 ? SKIP_SIGNATURE : undefined)
       parts.push({
-        functionCall: { id: call.id, name: call.function.name, args: asObject(call.function.arguments) },
+        functionCall: { ...wireId(call.id), name: call.function.name, args: asObject(call.function.arguments) },
         ...(signature ? { thoughtSignature: signature } : {}),
       })
     })
@@ -158,14 +162,18 @@ export function newGeminiStreamState(): GeminiStreamState {
 /** Folds one chunk into `state`. Returns true when the reasoning grew. */
 export function applyGeminiChunk(state: GeminiStreamState, chunk: GeminiChunk): boolean {
   const candidate = chunk.candidates?.[0]
-  if (candidate?.finishReason) state.finishReason = candidate.finishReason
-  if (chunk.promptFeedback?.blockReason) state.blockReason = chunk.promptFeedback.blockReason
+  // A gateway that writes out every protobuf default sends `…_UNSPECIFIED`, which
+  // says nothing and must not overwrite a real `STOP`.
+  const finish = candidate?.finishReason
+  if (finish && finish !== 'FINISH_REASON_UNSPECIFIED') state.finishReason = finish
+  const block = chunk.promptFeedback?.blockReason
+  if (block && block !== 'BLOCK_REASON_UNSPECIFIED') state.blockReason = block
 
   let grew = false
   for (const part of candidate?.content?.parts ?? []) {
     if (part.functionCall) {
       state.tool_calls.push({
-        id: part.functionCall.id ?? crypto.randomUUID(),
+        id: part.functionCall.id || LOCAL_ID + crypto.randomUUID(),
         type: 'function',
         function: {
           name: part.functionCall.name ?? '',

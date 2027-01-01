@@ -15,7 +15,7 @@ type or paste in your conversation. Three buttons do the rest:
 Every claim cites the turn it came from and carries a confidence level. Anything the model doesn't
 know goes in "what you still don't know" rather than getting invented.
 
-**"What do I say?" can research.** With either bring-your-own-key backend, it can search the web and
+**"What do I say?" can research.** With any of the bring-your-own-key backends, it can search the web and
 read pages — for a date idea, a venue, whether a place is open Sundays, etiquette for a culture the
 user mentioned, or to verify a specific claim about the person for safety (does their stated job
 check out, does their photo turn up elsewhere as a catfish signal). That last one is ordinary,

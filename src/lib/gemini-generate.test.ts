@@ -112,3 +112,51 @@ describe('applyGeminiChunk', () => {
     })
   })
 })
+
+describe('tool requests and odd replies', () => {
+  const tool = { type: 'function' as const, function: { name: 'web_search', description: 'd', parameters: { type: 'object' } } }
+
+  test('declares tools with their schema, and no JSON mode beside them', () => {
+    const body = buildGeminiBody(config, [{ role: 'user', content: 'hi' }], {
+      max_tokens: 10,
+      tools: [tool],
+      tool_choice: 'required',
+    })
+    expect(body.tools).toEqual([
+      { functionDeclarations: [{ name: 'web_search', description: 'd', parametersJsonSchema: { type: 'object' } }] },
+    ])
+    expect(body.toolConfig).toEqual({ functionCallingConfig: { mode: 'ANY' } })
+    expect(body.generationConfig).toEqual({ maxOutputTokens: 10 })
+  })
+
+  test('an unspecified reason never overwrites a real one', () => {
+    const state = newGeminiStreamState()
+    applyGeminiChunk(state, { candidates: [{ finishReason: 'STOP' }] })
+    applyGeminiChunk(state, {
+      candidates: [{ finishReason: 'FINISH_REASON_UNSPECIFIED' }],
+      promptFeedback: { blockReason: 'BLOCK_REASON_UNSPECIFIED' },
+    })
+    expect(state.finishReason).toBe('STOP')
+    expect(state.blockReason).toBeUndefined()
+  })
+
+  // Parallel calls with no id of their own must not share one, and ours stay here.
+  test('a made-up call id matches the result but is not sent back', () => {
+    const state = newGeminiStreamState()
+    applyGeminiChunk(state, {
+      candidates: [{ content: { parts: [{ functionCall: { id: '', name: 'a' } }, { functionCall: { name: 'b' } }] } }],
+    })
+    const [first, second] = state.tool_calls
+    expect(first!.id).not.toBe(second!.id)
+    const { contents } = toGeminiContents([
+      { role: 'assistant', content: '', tool_calls: state.tool_calls },
+      { role: 'tool', tool_call_id: first!.id, content: '1' },
+      { role: 'tool', tool_call_id: second!.id, content: '2' },
+    ])
+    expect(contents[0]!.parts[0]!.functionCall).toEqual({ name: 'a', args: {} })
+    expect(contents[1]!.parts).toEqual([
+      { functionResponse: { name: 'a', response: { result: '1' } } },
+      { functionResponse: { name: 'b', response: { result: '2' } } },
+    ])
+  })
+})

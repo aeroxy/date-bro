@@ -135,8 +135,8 @@ type Rebuild<J> = J & { profile: ProfileUpdate }
  * profile absorbed from it — which is the point, since the profile is the thing
  * carried forward and a pasted CV is not.
  *
- * `onThinking` streams the model's reasoning summary: Qwen always, Anthropic
- * when the profile opts in, never OpenAI (that path doesn't stream).
+ * `onThinking` carries the model's reasoning summary: Qwen, AI Studio and Gemini
+ * always, Anthropic when the profile opts in, OpenAI when the provider returns any.
  */
 export async function rebuildPersonContext(
   record: DateRecord,

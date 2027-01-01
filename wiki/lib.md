@@ -8,7 +8,7 @@ Five backends behind one `chatCompletion`.
 |---|---|
 | `chatCompletion(config, messages, options)` | Dispatches on `config.backend`. Returns the assistant string. |
 | `completeJSON(config, messages, validate, options)` | The plain-call path: call → `parseJSON` → `validate` → on failure, resend with the bad output and the specific complaint → validate again → throw. Used by all three engines when no research tools are in play. |
-| `chatCompletionWithTools(config, messages, options)` | Tool-calling variant, used by `lib/agent.ts`'s loop. Returns `{ content, tool_calls? }`. Qwen short-circuits to a plain completion (see below); `openai` and `anthropic` both genuinely participate in the tool-calling protocol. |
+| `chatCompletionWithTools(config, messages, options)` | Tool-calling variant, used by `lib/agent.ts`'s loop. Returns `{ content, tool_calls? }`. Qwen short-circuits to a plain completion (see below); `openai`, `anthropic` and `gemini` all genuinely participate in the tool-calling protocol. |
 | `parseJSON<T>(raw)` | Fence → outermost `{…}` → `JSON.parse` → `jsonrepair` → descriptive throw. Rejects a bare `null`/array, which would otherwise crash the validators with an opaque message. |
 
 **`sessionId` is not optional in practice.** Cache entries are partitioned by session, and if the
@@ -44,7 +44,7 @@ verbatim, and strict providers reject unknown message fields.
 array — the images as `image_url` data URLs first, then a text part, dropped when blank because some
 servers reject an empty one — and leaves every message *without* one as the bare string it always
 was, so nothing that never carried a picture changes shape. `toAnthropicMessages` does the same with
-`image` blocks (below). **Qwen refuses**, before anything crosses to the worker: its payload is
+`image` blocks (below), and `toGeminiContents` with `inlineData` parts. **Qwen refuses**, before anything crosses to the worker: its payload is
 `{ role, content }` and nothing else, so an image would be dropped without a word and the model would
 answer a question about a picture it was never shown — a confident description of nothing. The same
 reasoning as the tools guard on `chatCompletionWithTools`, and it lives in `qwenCompletion` so no
@@ -52,11 +52,12 @@ route to the bridge can skip it. AI Studio carries images natively as inline bas
 spelled: the OpenAI wire and the `<img>` thumbnails both use it, so the picture the user checks a
 description against is the one the model was sent.
 
-`CompletionOptions.prose` turns off the one thing on the OpenAI path that assumes JSON:
-`response_format: json_object`, sent by default because every engine wants an object. The photo
-reader is the only caller that wants a paragraph back. Anthropic has no JSON mode to opt out of.
+`CompletionOptions.prose` turns off what assumes JSON on the OpenAI and Gemini paths:
+`response_format: json_object` and `responseMimeType`, sent by default because every engine wants an
+object. The photo reader is the only caller that wants a paragraph back. Anthropic has no JSON mode
+to opt out of.
 
-**Shared HTTP.** Two transports, one policy. `postJSON` (OpenAI) and `postSSE` (Anthropic) both retry
+**Shared HTTP.** Two transports, one policy. `postJSON` (OpenAI) and `postSSE` (streaming: OpenAI, Anthropic, Gemini) both retry
 `[3s, 10s]` on 429/5xx and on transient network/timeout errors, never on a user abort or on an error we
 threw ourselves, and both build headers through `withCustomHeaders`, which merges the profile's
 `custom_headers` JSON over the auth headers and ignores malformed JSON rather than blocking the call.
@@ -166,7 +167,10 @@ Always streamed, like Anthropic. A reply is accepted only on `finishReason: 'STO
 a safety stop, a malformed function call or a stream that just ended all throw, since any of them can
 leave JSON that parses and is half an answer. Thought summaries are asked for whenever someone is
 listening; unlike Anthropic's there is no opt-in, because asking doesn't change how much the model
-thinks. Thinking depth goes in `extra_body` (`generationConfig.thinkingConfig.thinkingLevel`).
+thinks. A model that can't think rejects that request with a 400, and it is resent without. A
+`MALFORMED_FUNCTION_CALL` or `UNEXPECTED_TOOL_CALL` is also asked once more, so one botched call
+doesn't discard a run's research. Thinking depth goes in `extra_body`
+(`generationConfig.thinkingConfig.thinkingLevel`).
 
 **Truncation.** `finish_reason: 'length'` with no content throws an actionable error naming the
 max-tokens setting, rather than returning `''` and tripping a JSON parse error downstream. Reasoning
@@ -181,7 +185,7 @@ accumulates and resolves once. What *is* streamed is the reasoning: `options.onT
 `chrome.runtime.onMessage` listener for `QWEN_CHAT_THINKING` broadcasts carrying the same
 `requestId`, since `sendResponse` only fires at the end.
 
-**`onThinking` is shared with the Anthropic, Gemini and AI Studio backends** — one `ThinkingSummary` (`types/coach.ts`), same replace-state contract, so `App.tsx`'s `Thinking` panel doesn't care which backend is running. Qwen and AI Studio fill `titles` and `thoughts`; Anthropic and Gemini send one thought and no titles, and the panel's step list falls through to tool activity. On the OpenAI backend it never fires.
+**`onThinking` is shared with the Anthropic, Gemini and AI Studio backends** — one `ThinkingSummary` (`types/coach.ts`), same replace-state contract, so `App.tsx`'s `Thinking` panel doesn't care which backend is running. Qwen, AI Studio and Gemini fill `titles` and `thoughts` (the last two from the summary's `**headings**`, via `summarizeThoughts`); Anthropic sends one thought and no titles, and the panel's step list falls through to tool activity. On the OpenAI backend it fires only when the provider returns reasoning.
 
 There is no request queue: calls run concurrently when triggered for different people.
 
@@ -192,6 +196,9 @@ There is no request queue: calls run concurrently when triggered for different p
 The Gemini counterpart of `anthropic-messages.ts`: pure translation into `contents` and out of the
 stream. System turns become `systemInstruction`; a `tool` turn becomes a `functionResponse`, named by
 looking its call id up in the assistant turn before it; a round of parallel results is one user turn.
+
+**Call ids** are sent back only when the reply carried one; the `local-` ones we make up to match
+results to calls stay here.
 
 **Thought signatures.** Gemini 3 signs the first function call of a turn and wants it back. The
 signature travels on `ToolCall.thoughtSignature`, as it does for AI Studio. When the first call of a

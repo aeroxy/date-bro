@@ -25,6 +25,7 @@ import {
   type OpenAIStreamChunk,
 } from './openai-stream'
 import { aistudioChat, aistudioChatWithTools } from './aistudio/bridge'
+import { summarizeThoughts } from './aistudio/wire'
 import { reasoningFrom, splitThinkBlock, stripThinkBlock, withExtraBody } from './provider-dialect'
 import { normalizeQwenModel } from './qwen/qwen-service'
 import type { ThinkingSummary } from '@/types/coach'
@@ -135,10 +136,10 @@ export interface CompletionOptions {
   /** Strict server-side structured output. Ignored by the Qwen backend. */
   jsonSchema?: JsonSchemaSpec
   /**
-   * The answer is prose, not a JSON object. Only the OpenAI path has anything to
-   * turn off: it asks for `response_format: json_object` by default, which is
-   * right for every engine and would make a provider wrap a paragraph in braces.
-   * Anthropic has no JSON mode to opt out of, and Qwen never had one.
+   * The answer is prose, not a JSON object. The OpenAI and Gemini paths have
+   * something to turn off: both ask for JSON by default, which is right for every
+   * engine and would make a provider wrap a paragraph in braces. Anthropic has no
+   * JSON mode to opt out of, and Qwen never had one.
    */
   prose?: boolean
   /**
@@ -146,8 +147,8 @@ export interface CompletionOptions {
    * call replaces the last.
    *
    * Streamed by Qwen, and by the Anthropic backend when the profile opts into
-   * `anthropic_thinking`. On the OpenAI-compatible path it fires once, after the
-   * response lands, because that path is a single POST — whichever field the
+   * `anthropic_thinking`, and by the Gemini backend. On the OpenAI-compatible path
+   * with `stream: false` it fires once, after the response lands — whichever field the
    * provider returned its reasoning in (see `reasoningFrom`), or a leading
    * `<think>` block if that is where the model put it. Late is worth having: it
    * is the difference between reading why the answer says what it says and taking
@@ -643,24 +644,39 @@ async function geminiRequest(
   const model = config.model.trim().replace(/^models\//, '')
   const headers: Record<string, string> = config.api_key ? { 'x-goog-api-key': config.api_key } : {}
 
-  const state = newGeminiStreamState()
-  await postSSE<GeminiChunk>(
-    `${baseUrl}/models/${model}:streamGenerateContent?alt=sse`,
-    {
-      headers: withCustomHeaders(headers, config.custom_headers),
-      body: buildGeminiBody(config, messages, { ...bodyOptions, thoughts: !!onThinking }),
-      timeoutMs: resolveTimeout(config),
-      signal,
-    },
-    (chunk) => {
-      if (chunk.error) {
-        throw new Error(`LLM API error (${chunk.error.status ?? 'stream'}): ${chunk.error.message ?? 'unknown'}`)
-      }
-      if (applyGeminiChunk(state, chunk) && onThinking) {
-        onThinking({ titles: [], thoughts: [state.thinking] })
-      }
-    },
-  )
+  let thoughts = !!onThinking
+  const send = async () => {
+    const state = newGeminiStreamState()
+    await postSSE<GeminiChunk>(
+      `${baseUrl}/models/${model}:streamGenerateContent?alt=sse`,
+      {
+        headers: withCustomHeaders(headers, config.custom_headers),
+        body: buildGeminiBody(config, messages, { ...bodyOptions, thoughts }),
+        timeoutMs: resolveTimeout(config),
+        signal,
+      },
+      (chunk) => {
+        if (chunk.error) {
+          throw new Error(`LLM API error (${chunk.error.status ?? 'stream'}): ${chunk.error.message ?? 'unknown'}`)
+        }
+        if (applyGeminiChunk(state, chunk) && onThinking) onThinking(summarizeThoughts(state.thinking))
+      },
+    )
+    return state
+  }
+
+  // A model that can't think refuses the request for summaries rather than
+  // ignoring it, so ask again without.
+  let state = await send().catch((e: Error) => {
+    if (!thoughts || !/\(400\)[\s\S]*think/i.test(e.message)) throw e
+    thoughts = false
+    return send()
+  })
+  // A tool call the model botched is worth one more ask: throwing would discard
+  // the research this run has already done.
+  if (state.finishReason === 'MALFORMED_FUNCTION_CALL' || state.finishReason === 'UNEXPECTED_TOOL_CALL') {
+    state = await send()
+  }
 
   const { finishReason, blockReason } = state
   if (blockReason) throw new Error(`The model declined this request (${blockReason}).`)
