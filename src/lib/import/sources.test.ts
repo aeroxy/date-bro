@@ -8,10 +8,10 @@ import type { FetchArgs, RawMessage } from './render'
 /**
  * The half of the import that isn't a page.
  *
- * The drivers themselves can't be reached from here — they read `document`
- * and `window.require`, and they're written as one self-contained function each
- * because `chrome.scripting` stringifies them, so there is nothing to import and
- * no seam to inject a fake DOM through. What *is* testable is everything around
+ * The drivers themselves aren't run here — they read `document` and
+ * `window.require`, and they're written as one self-contained function each
+ * because `chrome.scripting` stringifies them, so a test has to fake the page's
+ * globals, as `instagram.test.ts` does. What is tested here is everything around
  * them: the tab lookup, the pass loop, dedup across passes, the tail trim, and
  * which note comes back. That's also where the logic that isn't obvious lives —
  * a driver is mostly selectors, and a selector only fails against the real site.
