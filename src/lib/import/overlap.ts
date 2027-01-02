@@ -1,4 +1,4 @@
-import { logLineReader } from '@/lib/transcript'
+import { logLineReader, splitReaction } from '@/lib/transcript'
 import type { Turn } from '@/types/date'
 
 /**
@@ -166,7 +166,7 @@ export function findOverlap(log: string, turns: Turn[], theirName: string): Over
   const read = logLineReader(theirName)
   const candidates = lines.map((l) => {
     const parsed = read(l)
-    return parsed ? { speaker: parsed.speaker, shaped: shape(parsed.text) } : null
+    return parsed ? { speaker: parsed.speaker, text: parsed.text, shaped: shape(parsed.text) } : null
   })
 
   for (const [back, turn] of recent.entries()) {
@@ -204,12 +204,17 @@ export function findOverlap(log: string, turns: Turn[], theirName: string): Over
     for (let k = back - 1; k >= 0; k--) {
       const next = recent[k]!
       const wantedNext = shape(next.text)
-      if (!wantedNext.text) break
       // A turn too weak to anchor is too weak to be matched loosely, too: "no"
       // is contained in "not now" and "i know", and containment's 0.95 would
       // confirm the seam onto a line that says something else. Position earns
       // such a turn a look, not a discount — it has to be the line, verbatim.
       const verbatim = weak(wantedNext)
+      // An attachment or a lone emoji (`[2 × image]`, `😂`) shapes down to nothing,
+      // so it is compared as written, less the reaction the record keeps apart.
+      const same = (c: { text: string; shaped: Shaped }) =>
+        wantedNext.text
+          ? c.shaped.text === wantedNext.text
+          : splitReaction(c.text).text === next.text.trim()
       let hit = -1
       let hitScore = 0
       // A small window, not the rest of the log: the record and the log run in
@@ -223,7 +228,7 @@ export function findOverlap(log: string, turns: Turn[], theirName: string): Over
         looked++
         if (candidate.speaker !== next.speaker) continue
         const s = verbatim
-          ? candidate.shaped.text === wantedNext.text ? 1 : 0
+          ? same(candidate) ? 1 : 0
           : score(candidate.shaped, wantedNext)
         if (s >= FLOOR) {
           hit = i
