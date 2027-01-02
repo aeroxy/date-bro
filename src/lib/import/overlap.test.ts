@@ -239,6 +239,30 @@ describe('findOverlap', () => {
   })
 })
 
+describe('findOverlap and turns with no words', () => {
+  // An album, a sticker or a lone emoji shapes down to nothing. Stopping the seam
+  // there called everything after it new, and trimming to that added it twice.
+  const mixed = [
+    'Me [Sat Aug 8, 9:02pm]: see you at seven tomorrow then',
+    'Them [Sat Aug 8, 9:03pm]: [2 × video + 4 × image] [reaction: ❤️]',
+    'Me [Sat Aug 8, 9:04pm]: 😂',
+    'Them [Sat Aug 8, 9:05pm]: ok',
+    'Them [Sun Aug 9, 9:00am]: running late, sorry',
+  ].join('\n')
+  const anchor = turn('me', 'see you at seven tomorrow then')
+
+  test('extends through them to the last turn recorded', () => {
+    const found = find(mixed, [anchor, turn('them', '[2 × video + 4 × image]'), turn('me', '😂'), turn('them', 'ok')])
+    expect(found?.line).toBe(3)
+    expect(found?.fresh).toBe(1)
+  })
+
+  test('only onto the same attachment, not any other', () => {
+    const found = find(mixed, [anchor, turn('them', '[sticker]')])
+    expect(found?.line).toBe(0)
+  })
+})
+
 describe('findOverlap and photos', () => {
   // A description is text nobody typed into the conversation, so no fetched log can
   // contain it. What it must not do is spend one of the eight slots the seam is
