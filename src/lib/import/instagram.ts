@@ -229,12 +229,32 @@ export async function fetchInstagram(args: FetchArgs) {
   }
 
   // Instagram sends one node type per attachment kind; only text carries a
-  // text_body. The pluralisation is theirs: Image is singular, Videos is not.
+  // text_body, so a kind missing here has nothing to print and its message is
+  // dropped without a word. The pluralisation is theirs: Image is singular,
+  // Videos is not. The names are from the page's own query artifact,
+  // except `SlideMessageStickerContent`, which it no longer lists.
   const MEDIA: Record<string, string> = {
     SlideMessageImageContent: 'image',
     SlideMessageRavenImageContent: 'disappearing photo',
+    SlideMessageRavenVideoContent: 'disappearing video',
     SlideMessageVideosContent: 'video',
+    SlideMessageAnimatedMediaContent: 'gif',
+    SlideMessageFilesContent: 'file',
     SlideMessageStickerContent: 'sticker',
+    SlideMessageStoreStickerContent: 'sticker',
+    SlideMessageCutoutStickerXMAContent: 'sticker',
+    SlideMessageAIStickerXMAContent: 'sticker',
+    SlideMessageAvatarStickerXMAContent: 'sticker',
+  }
+  // Photos and videos sent together are one message (SlideMessageMultiMediaContent)
+  // holding them all, counted the way `discord.ts` counts its attachments.
+  const albumLabel = (items: any[]) => {
+    const kinds = new Map<string, number>()
+    for (const a of items) {
+      const kind = a?.__typename === 'XFBSlideVideoAttachment' ? 'video' : 'image'
+      kinds.set(kind, (kinds.get(kind) || 0) + 1)
+    }
+    return Array.from(kinds, ([kind, n]) => (n > 1 ? `${n} × ${kind}` : kind)).join(' + ')
   }
   const clock = (ms: number) => {
     const sec = Math.round((ms || 0) / 1000)
@@ -345,8 +365,10 @@ export async function fetchInstagram(args: FetchArgs) {
     // Join/leave notices are not something either person said.
     if (type === 'SlideMessageAdminText') continue
     const audio = (n.content?.audio_attachments || []) as any[]
+    const album = (n.content?.ordered_photo_video_attachments || []) as any[]
     let media: string | null = null
     if (audio.length) media = `voice message ${audio.map((a) => clock(a.playable_duration_ms)).join(' + ')}`
+    else if (album.length) media = albumLabel(album)
     else if (MEDIA[type]) media = MEDIA[type]!
     const replyId = n.replied_to_message?.message_id || n.replied_to_message_id || null
     const reactions = (n.reactions || []).map((r: any) => r.reaction).filter(Boolean).join('')
