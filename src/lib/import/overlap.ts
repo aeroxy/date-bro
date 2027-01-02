@@ -157,16 +157,30 @@ export function findOverlap(log: string, turns: Turn[], theirName: string): Over
   const said = turns.filter((t) => (t.speaker === 'me' || t.speaker === 'them') && !t.photo)
   // Newest first, and only the tail. Walking the whole history would let an
   // early "where are you from" win over the actual seam.
-  const recent = said.slice(-8).reverse()
+  // Eight turns with words in them: an attachment or a lone emoji can't anchor
+  // either, so a run of photos sent at once must not use the slots up.
+  const recent: Turn[] = []
+  for (let i = said.length - 1, slots = 8; i >= 0 && slots > 0; i--) {
+    recent.push(said[i]!)
+    if (shape(said[i]!.text).text) slots--
+  }
 
   // Each line as its speaker and its shaped text, read the same way
-  // `parsePastedLog` reads it — so an unlabelled continuation line is not a
-  // candidate seam, and the label is stripped by the parser that knows a
+  // `parsePastedLog` reads it — so an unlabelled continuation line is never
+  // matched on its own, and the label is stripped by the parser that knows a
   // timestamp's colon from the label's.
   const read = logLineReader(theirName)
-  const candidates = lines.map((l) => {
+  type Candidate = { speaker: Turn['speaker']; shaped: Shaped; whole: string; last: number }
+  let message: Candidate | null = null
+  const candidates = lines.map((l, i) => {
     const parsed = read(l)
-    return parsed ? { speaker: parsed.speaker, text: parsed.text, shaped: shape(parsed.text) } : null
+    if (parsed) return (message = { speaker: parsed.speaker, shaped: shape(parsed.text), whole: parsed.text, last: i })
+    // `whole` takes the lines that continue it, joined as `parsePastedLog` does.
+    if (message && l.trim()) {
+      message.whole = `${message.whole}\n${l.trim()}`.trim()
+      message.last = i
+    }
+    return null
   })
 
   for (const [back, turn] of recent.entries()) {
@@ -207,14 +221,15 @@ export function findOverlap(log: string, turns: Turn[], theirName: string): Over
       // A turn too weak to anchor is too weak to be matched loosely, too: "no"
       // is contained in "not now" and "i know", and containment's 0.95 would
       // confirm the seam onto a line that says something else. Position earns
-      // such a turn a look, not a discount — it has to be the line, verbatim.
+      // such a turn a look, not a discount — it has to be the message, word for
+      // word and to its end: "ok" does not match "ok\nI can't make it".
       const verbatim = weak(wantedNext)
       // An attachment or a lone emoji (`[2 × image]`, `😂`) shapes down to nothing,
       // so it is compared as written, less the reaction the record keeps apart.
-      const same = (c: { text: string; shaped: Shaped }) =>
+      const same = (c: Candidate) =>
         wantedNext.text
-          ? c.shaped.text === wantedNext.text
-          : splitReaction(c.text).text === next.text.trim()
+          ? shape(c.whole).text === wantedNext.text
+          : splitReaction(c.whole).text === next.text.trim()
       let hit = -1
       let hitScore = 0
       // A small window, not the rest of the log: the record and the log run in
@@ -231,8 +246,12 @@ export function findOverlap(log: string, turns: Turn[], theirName: string): Over
           ? same(candidate) ? 1 : 0
           : score(candidate.shaped, wantedNext)
         if (s >= FLOOR) {
-          hit = i
-          hitScore = s
+          // Matched whole, so the seam is below all of it.
+          hit = verbatim ? candidate.last : i
+          // Every sticker reads `[sticker]`, and "ok" gets said a lot: past a
+          // line the record lacks it may be another one, so that is a
+          // resemblance, and trimming that line away asks first.
+          hitScore = verbatim && looked > 1 ? 0.95 : s
           break
         }
       }

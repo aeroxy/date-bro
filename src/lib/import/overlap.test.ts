@@ -255,11 +255,53 @@ describe('findOverlap and turns with no words', () => {
     const found = find(mixed, [anchor, turn('them', '[2 × video + 4 × image]'), turn('me', '😂'), turn('them', 'ok')])
     expect(found?.line).toBe(3)
     expect(found?.fresh).toBe(1)
+    expect(found?.score).toBe(1)
   })
 
-  test('only onto the same attachment, not any other', () => {
-    const found = find(mixed, [anchor, turn('them', '[sticker]')])
-    expect(found?.line).toBe(0)
+  test('passes over a different attachment to reach its own, and says it is a guess', () => {
+    // Every sticker reads `[sticker]`, so one found past a line the record lacks may
+    // be another one. Under 1, trimming to it asks first.
+    const log = [
+      'Me: see you at seven tomorrow then',
+      'Them: [2 × image]',
+      'Them: [sticker]',
+      'Me: cute, where is that from',
+    ].join('\n')
+    const found = find(log, [anchor, turn('them', '[sticker]')])
+    expect(found?.line).toBe(2)
+    expect(found?.score).toBeLessThan(1)
+  })
+
+  test('a run of them does not crowd the real seam out', () => {
+    const images = Array.from({ length: 10 }, () => turn('them', '[image]'))
+    const log = ['Me: see you at seven tomorrow then', ...images.map(() => 'Them: [image]'), 'Me: wow'].join('\n')
+    const found = find(log, [anchor, ...images])
+    expect(found?.line).toBe(10)
+    expect(found?.fresh).toBe(1)
+  })
+
+  test.each(['😂', 'ok'])('%s is not matched by a longer message that starts with it', (short) => {
+    // Trimming to that first line would strand the rest with no label, and the
+    // parser drops a line that has nobody to belong to.
+    const log = (rest: string) =>
+      ['Me: see you at seven tomorrow then', `Them: ${short}`, rest, 'Me: oh no, why'].join('\n')
+    expect(find(log('I cannot make it tonight'), [anchor, turn('them', short)])?.line).toBe(0)
+    // Recorded with its second line, it is the whole message, and the seam is below all of it.
+    const found = find(log('🙈'), [anchor, turn('them', `${short}\n🙈`)])
+    expect(found?.line).toBe(2)
+    expect(found?.fresh).toBe(1)
+  })
+
+  test.each(['😂', 'ok'])('%s found past a message the record lacks is a guess', (short) => {
+    const log = ['Me: see you at seven tomorrow then', 'Them: I cannot make it tonight', `Them: ${short}`].join('\n')
+    const found = find(log, [anchor, turn('them', short)])
+    expect(found?.line).toBe(2)
+    expect(found?.score).toBeLessThan(1)
+  })
+
+  test('reads a message that starts on the line below its label', () => {
+    const log = ['Me: see you at seven tomorrow then', 'Them:', '😂', 'Me: why'].join('\n')
+    expect(find(log, [anchor, turn('them', '😂')])?.line).toBe(2)
   })
 })
 
